@@ -1,4 +1,4 @@
-const AdminActivityLog = require("../models/AdminActivityLog");
+const AdminActivityLog = require("../models/AdminActivityLogsModels");
 
 /* =====================================================
    GET ADMIN ACTIVITY LOGS

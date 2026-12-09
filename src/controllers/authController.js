@@ -1,4 +1,5 @@
 const User = require("../models/UserModel");
+const Wallet = require("../models/WalletModel");
 const jwt = require("jsonwebtoken");
 
 /* =========================================
@@ -76,6 +77,10 @@ exports.register = async (req, res) => {
       });
     }
 
+    /* =====================================
+       CREATE INVESTOR ACCOUNT
+    ===================================== */
+
     const newUser = await User.create({
       firstName: firstName.trim(),
       lastName: lastName.trim(),
@@ -85,12 +90,35 @@ exports.register = async (req, res) => {
       role: "investor",
     });
 
+    /* =====================================
+       CREATE INVESTOR WALLET
+    ===================================== */
+
+    try {
+      await Wallet.create({
+        investor: newUser._id,
+        currency: "USD",
+        balance: require("mongoose").Types.Decimal128.fromString("0.00"),
+      });
+    } catch (walletError) {
+      // Remove the newly created investor if wallet creation fails.
+      await User.deleteOne({
+        _id: newUser._id,
+      });
+
+      throw walletError;
+    }
+
+    /* =====================================
+       GENERATE AUTHENTICATION TOKEN
+    ===================================== */
+
     const token = signToken(newUser._id, newUser.tokenVersion);
 
     return res.status(201).json({
       status: "success",
       message:
-        "Your Nova Capital investor account has been created successfully.",
+        "Your Nova Capital investor account and USD wallet have been created successfully.",
       token,
       data: {
         user: newUser,
@@ -140,8 +168,6 @@ exports.login = async (req, res) => {
 
     const normalizedEmail = email.trim().toLowerCase();
 
-    // Password is excluded by default in the User model.
-    // Explicitly retrieve it for password comparison.
     const user = await User.findOne({
       email: normalizedEmail,
     }).select("+password");
@@ -165,7 +191,9 @@ exports.login = async (req, res) => {
 
     user.lastLoginAt = new Date();
 
-    await user.save({ validateBeforeSave: false });
+    await user.save({
+      validateBeforeSave: false,
+    });
 
     return res.status(200).json({
       status: "success",

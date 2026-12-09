@@ -14,18 +14,34 @@ const adminActivityLogSchema = new mongoose.Schema(
     action: {
       type: String,
       required: true,
-      enum: ["update_investor", "suspend_investor", "reactivate_investor"],
+      enum: [
+        "update_investor",
+        "suspend_investor",
+        "reactivate_investor",
+        "review_deposit",
+        "reject_deposit",
+      ],
     },
 
-    // Investor affected by the action.
+    // Existing investor target field.
     target: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
-      required: true,
       index: true,
     },
 
-    // Human-readable description of the action.
+    // Resource affected by the action.
+    resourceType: {
+      type: String,
+      enum: ["investor", "deposit"],
+      default: "investor",
+    },
+
+    resourceId: {
+      type: mongoose.Schema.Types.ObjectId,
+    },
+
+    // Human-readable description.
     description: {
       type: String,
       required: true,
@@ -33,7 +49,7 @@ const adminActivityLogSchema = new mongoose.Schema(
       maxlength: 500,
     },
 
-    // Previous and updated values of changed fields.
+    // Previous and updated values.
     changes: [
       {
         field: {
@@ -51,7 +67,7 @@ const adminActivityLogSchema = new mongoose.Schema(
       },
     ],
 
-    // Request information for traceability.
+    // Request information.
     ipAddress: {
       type: String,
       trim: true,
@@ -69,10 +85,15 @@ const adminActivityLogSchema = new mongoose.Schema(
   },
 );
 
-// Useful indexes for retrieving activity history.
+// Indexes for activity history.
 adminActivityLogSchema.index({ admin: 1, createdAt: -1 });
 adminActivityLogSchema.index({ target: 1, createdAt: -1 });
 adminActivityLogSchema.index({ action: 1, createdAt: -1 });
+adminActivityLogSchema.index({
+  resourceType: 1,
+  resourceId: 1,
+  createdAt: -1,
+});
 
 const AdminActivityLog = mongoose.model(
   "AdminActivityLog",

@@ -9,6 +9,8 @@ const authRoutes = require("./routes/authRoutes");
 const investorRoutes = require("./routes/investorRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const investorManagementRoutes = require("./routes/investorManagementRoutes");
+const walletRoutes = require("./routes/walletRoutes")
+const depositRoutes = require("./routes/depositRoutes");
 
 const app = express();
 
@@ -79,6 +81,8 @@ app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/investors", investorRoutes);
 app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1/admin/investors", investorManagementRoutes);
+app.use("/api/v1/wallet", walletRoutes)
+app.use("/api/v1/deposits", depositRoutes);
 /* =========================================
    HANDLE UNKNOWN ROUTES
 ========================================= */
