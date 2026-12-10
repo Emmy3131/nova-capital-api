@@ -1,3 +1,4 @@
+
 const express = require("express");
 
 const depositController = require("../controllers/depositController");
@@ -5,26 +6,48 @@ const authMiddleware = require("../middleware/authmiddleware");
 
 const router = express.Router();
 
-/* =====================================================
+/* =========================================
    CREATE DEPOSIT REQUEST
-===================================================== */
+========================================= */
 
 router.post(
   "/",
   authMiddleware.protect,
   authMiddleware.restrictTo("investor"),
-  depositController.createDepositRequest,
+  depositController.createDepositRequest
 );
 
-/* =====================================================
-   GET MY DEPOSIT REQUESTS
-===================================================== */
+/* =========================================
+   GET MY DEPOSIT HISTORY
+========================================= */
 
 router.get(
   "/my-deposits",
   authMiddleware.protect,
   authMiddleware.restrictTo("investor"),
-  depositController.getMyDeposits,
+  depositController.getMyDeposits
+);
+
+/* =========================================
+   GET SINGLE DEPOSIT
+========================================= */
+
+router.get(
+  "/my-deposits/:id",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("investor"),
+  depositController.getMyDeposit
+);
+
+/* =========================================
+   CANCEL PENDING DEPOSIT
+========================================= */
+
+router.patch(
+  "/my-deposits/:id/cancel",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("investor"),
+  depositController.cancelMyDeposit
 );
 
 module.exports = router;

@@ -1,16 +1,30 @@
+
 const AdminActivityLog = require("../models/AdminActivityLogsModels");
 
 /* =====================================================
    GET ADMIN ACTIVITY LOGS
+   SEARCH, FILTER AND PAGINATION
 ===================================================== */
 
 exports.getActivityLogs = async (req, res) => {
   try {
-    const { action, investorId, adminId, page = 1, limit = 10 } = req.query;
+    const {
+      action,
+      investorId,
+      adminId,
+      resourceType,
+      resourceId,
+      depositId,
+      page = 1,
+      limit = 10,
+    } = req.query;
 
     const currentPage = Math.max(parseInt(page, 10) || 1, 1);
 
-    const perPage = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 100);
+    const perPage = Math.min(
+      Math.max(parseInt(limit, 10) || 10, 1),
+      100
+    );
 
     const filter = {};
 
@@ -18,7 +32,18 @@ exports.getActivityLogs = async (req, res) => {
       "update_investor",
       "suspend_investor",
       "reactivate_investor",
+      "review_deposit",
+      "reject_deposit",
     ];
+
+    const allowedResourceTypes = ["investor", "deposit"];
+
+    const isValidObjectId = (id) =>
+      /^[a-fA-F0-9]{24}$/.test(id);
+
+    /* =========================================
+       FILTER BY ACTION
+    ========================================= */
 
     if (action) {
       if (!allowedActions.includes(action)) {
@@ -31,8 +56,12 @@ exports.getActivityLogs = async (req, res) => {
       filter.action = action;
     }
 
+    /* =========================================
+       FILTER BY INVESTOR
+    ========================================= */
+
     if (investorId) {
-      if (!/^[a-fA-F0-9]{24}$/.test(investorId)) {
+      if (!isValidObjectId(investorId)) {
         return res.status(400).json({
           status: "fail",
           message: "Invalid investor ID.",
@@ -42,8 +71,12 @@ exports.getActivityLogs = async (req, res) => {
       filter.target = investorId;
     }
 
+    /* =========================================
+       FILTER BY ADMINISTRATOR
+    ========================================= */
+
     if (adminId) {
-      if (!/^[a-fA-F0-9]{24}$/.test(adminId)) {
+      if (!isValidObjectId(adminId)) {
         return res.status(400).json({
           status: "fail",
           message: "Invalid administrator ID.",
@@ -52,6 +85,61 @@ exports.getActivityLogs = async (req, res) => {
 
       filter.admin = adminId;
     }
+
+    /* =========================================
+       FILTER BY RESOURCE TYPE
+    ========================================= */
+
+    if (resourceType) {
+      if (!allowedResourceTypes.includes(resourceType)) {
+        return res.status(400).json({
+          status: "fail",
+          message: "Invalid resource type. Use investor or deposit.",
+        });
+      }
+
+      filter.resourceType = resourceType;
+    }
+
+    /* =========================================
+       FILTER BY RESOURCE ID / DEPOSIT ID
+    ========================================= */
+
+    if (resourceId && depositId && resourceId !== depositId) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Provide only one matching resource ID.",
+      });
+    }
+
+    const selectedResourceId = resourceId || depositId;
+
+    if (selectedResourceId) {
+      if (!isValidObjectId(selectedResourceId)) {
+        return res.status(400).json({
+          status: "fail",
+          message: "Invalid resource ID.",
+        });
+      }
+
+      filter.resourceId = selectedResourceId;
+
+      // A depositId automatically identifies the resource as a deposit.
+      if (depositId) {
+        if (resourceType && resourceType !== "deposit") {
+          return res.status(400).json({
+            status: "fail",
+            message: "depositId can only be used with resourceType=deposit.",
+          });
+        }
+
+        filter.resourceType = "deposit";
+      }
+    }
+
+    /* =========================================
+       PAGINATION
+    ========================================= */
 
     const skip = (currentPage - 1) * perPage;
 
@@ -68,9 +156,14 @@ exports.getActivityLogs = async (req, res) => {
 
     const totalPages = Math.ceil(totalActivities / perPage);
 
+    /* =========================================
+       RESPONSE
+    ========================================= */
+
     return res.status(200).json({
       status: "success",
       results: activities.length,
+
       pagination: {
         currentPage,
         perPage,
@@ -79,6 +172,15 @@ exports.getActivityLogs = async (req, res) => {
         hasNextPage: currentPage < totalPages,
         hasPreviousPage: currentPage > 1,
       },
+
+      filters: {
+        action: action || null,
+        investorId: investorId || null,
+        adminId: adminId || null,
+        resourceType: filter.resourceType || null,
+        resourceId: selectedResourceId || null,
+      },
+
       data: {
         activities,
       },

@@ -1,3 +1,4 @@
+
 const crypto = require("crypto");
 const mongoose = require("mongoose");
 
@@ -30,7 +31,6 @@ exports.createDepositRequest = async (req, res) => {
       });
     }
 
-    // Accept positive USD amounts with up to 2 decimal places.
     if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(amount)) {
       return res.status(400).json({
         status: "fail",
@@ -114,7 +114,7 @@ exports.getMyDeposits = async (req, res) => {
 
     const limit = Math.min(
       Math.max(parseInt(req.query.limit, 10) || 10, 1),
-      100,
+      100
     );
 
     const skip = (page - 1) * limit;
@@ -156,6 +156,118 @@ exports.getMyDeposits = async (req, res) => {
     return res.status(500).json({
       status: "error",
       message: "Unable to retrieve deposit requests.",
+    });
+  }
+};
+
+/* =====================================================
+   GET SINGLE INVESTOR DEPOSIT
+===================================================== */
+
+exports.getMyDeposit = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Invalid deposit ID.",
+      });
+    }
+
+    const deposit = await Deposit.findOne({
+      _id: id,
+      investor: req.user._id,
+    }).select("-proofOfPaymentUrl");
+
+    if (!deposit) {
+      return res.status(404).json({
+        status: "fail",
+        message: "Deposit request not found.",
+      });
+    }
+
+    return res.status(200).json({
+      status: "success",
+      data: {
+        deposit,
+      },
+    });
+  } catch (error) {
+    console.error("Get single investor deposit error:", error);
+
+    return res.status(500).json({
+      status: "error",
+      message: "Unable to retrieve deposit request.",
+    });
+  }
+};
+
+/* =====================================================
+   CANCEL MY PENDING DEPOSIT
+===================================================== */
+
+exports.cancelMyDeposit = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Invalid deposit ID.",
+      });
+    }
+
+    // Atomic update: only the owner can cancel a pending deposit.
+    const deposit = await Deposit.findOneAndUpdate(
+      {
+        _id: id,
+        investor: req.user._id,
+        status: "pending",
+      },
+      {
+        $set: {
+          status: "cancelled",
+        },
+      },
+      {
+        new: true,
+        runValidators: true,
+      }
+    ).select("-proofOfPaymentUrl");
+
+    if (!deposit) {
+      const existingDeposit = await Deposit.findOne({
+        _id: id,
+        investor: req.user._id,
+      });
+
+      if (!existingDeposit) {
+        return res.status(404).json({
+          status: "fail",
+          message: "Deposit request not found.",
+        });
+      }
+
+      return res.status(400).json({
+        status: "fail",
+        message: `This deposit cannot be cancelled because its current status is ${existingDeposit.status}.`,
+      });
+    }
+
+    return res.status(200).json({
+      status: "success",
+      message: "Your deposit request has been cancelled successfully.",
+      data: {
+        deposit,
+      },
+    });
+  } catch (error) {
+    console.error("Cancel investor deposit error:", error);
+
+    return res.status(500).json({
+      status: "error",
+      message: "Unable to cancel deposit request.",
     });
   }
 };

@@ -1,4 +1,33 @@
 const Deposit = require("../models/DepositModel");
+const logAdminActivity = require("../utils/adminActivityLogger");
+
+/* =========================================
+   RECORD DEPOSIT ADMIN ACTIVITY
+========================================= */
+
+const recordDepositActivity = async ({
+  req,
+  deposit,
+  action,
+  description,
+  changes,
+}) => {
+  try {
+    await logAdminActivity({
+      req,
+      action,
+      resourceType: "deposit",
+      resourceId: deposit._id,
+      description,
+      changes,
+    });
+
+    return true;
+  } catch (error) {
+    console.error("Deposit Audit Logging Error:", error);
+    return false;
+  }
+};
 
 /* =========================================
    MOVE DEPOSIT TO UNDER REVIEW
@@ -24,7 +53,7 @@ exports.startDepositReview = async (req, res) => {
       {
         new: true,
         runValidators: true,
-      }
+      },
     )
       .populate("investor", "firstName lastName email")
       .populate("reviewedBy", "firstName lastName email");
@@ -45,9 +74,24 @@ exports.startDepositReview = async (req, res) => {
       });
     }
 
+    const auditLogged = await recordDepositActivity({
+      req,
+      deposit,
+      action: "review_deposit",
+      description: `Administrator started reviewing deposit ${deposit.reference}.`,
+      changes: [
+        {
+          field: "status",
+          oldValue: "pending",
+          newValue: "under_review",
+        },
+      ],
+    });
+
     return res.status(200).json({
       status: "success",
       message: "Deposit successfully moved to under review.",
+      auditLogWarning: !auditLogged,
       data: {
         deposit,
       },
@@ -78,10 +122,7 @@ exports.rejectDeposit = async (req, res) => {
     const { id } = req.params;
     const { failureReason } = req.body;
 
-    if (
-      typeof failureReason !== "string" ||
-      !failureReason.trim()
-    ) {
+    if (typeof failureReason !== "string" || !failureReason.trim()) {
       return res.status(400).json({
         status: "error",
         message: "Please provide a reason for rejecting this deposit.",
@@ -113,7 +154,7 @@ exports.rejectDeposit = async (req, res) => {
       {
         new: true,
         runValidators: true,
-      }
+      },
     )
       .populate("investor", "firstName lastName email")
       .populate("reviewedBy", "firstName lastName email");
@@ -134,9 +175,28 @@ exports.rejectDeposit = async (req, res) => {
       });
     }
 
+    const auditLogged = await recordDepositActivity({
+      req,
+      deposit,
+      action: "reject_deposit",
+      description: `Administrator rejected deposit ${deposit.reference}.`,
+      changes: [
+        {
+          field: "status",
+          oldValue: "pending_or_under_review",
+          newValue: "rejected",
+        },
+        {
+          field: "failureReason",
+          newValue: failureReason.trim(),
+        },
+      ],
+    });
+
     return res.status(200).json({
       status: "success",
       message: "Deposit request rejected successfully.",
+      auditLogWarning: !auditLogged,
       data: {
         deposit,
       },
