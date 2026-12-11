@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const depositSchema = new mongoose.Schema(
@@ -47,6 +46,7 @@ const depositSchema = new mongoose.Schema(
     paymentReference: {
       type: String,
       trim: true,
+      minlength: 3,
       maxlength: 150,
     },
 
@@ -102,7 +102,7 @@ const depositSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
-  }
+  },
 );
 
 depositSchema.index({ investor: 1, createdAt: -1 });

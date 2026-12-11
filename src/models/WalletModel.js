@@ -17,7 +17,15 @@ const walletSchema = new mongoose.Schema(
       required: true,
     },
 
+    // Total wallet funds.
     balance: {
+      type: mongoose.Schema.Types.Decimal128,
+      default: () => mongoose.Types.Decimal128.fromString("0.00"),
+      required: true,
+    },
+
+    // Funds reserved for pending withdrawals.
+    reservedBalance: {
       type: mongoose.Schema.Types.Decimal128,
       default: () => mongoose.Types.Decimal128.fromString("0.00"),
       required: true,

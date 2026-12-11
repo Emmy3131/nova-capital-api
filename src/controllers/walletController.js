@@ -1,3 +1,4 @@
+
 const mongoose = require("mongoose");
 
 const Wallet = require("../models/WalletModel");
@@ -29,7 +30,6 @@ exports.getMyWallet = async (req, res) => {
           balance: mongoose.Types.Decimal128.fromString("0.00"),
         });
       } catch (error) {
-        // Handles simultaneous requests attempting wallet creation.
         if (error.code === 11000) {
           wallet = await Wallet.findOne({
             investor: req.user._id,
@@ -38,6 +38,10 @@ exports.getMyWallet = async (req, res) => {
           throw error;
         }
       }
+    }
+
+    if (!wallet) {
+      throw new Error("Wallet could not be retrieved or created.");
     }
 
     return res.status(200).json({
@@ -65,6 +69,7 @@ exports.getMyWallet = async (req, res) => {
 
 /* =====================================================
    GET MY WALLET TRANSACTIONS
+   SEARCH, FILTER AND PAGINATION
 ===================================================== */
 
 exports.getMyTransactions = async (req, res) => {
@@ -76,6 +81,14 @@ exports.getMyTransactions = async (req, res) => {
       });
     }
 
+    const {
+      type,
+      status,
+      direction,
+      startDate,
+      endDate,
+    } = req.query;
+
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
 
     const limit = Math.min(
@@ -85,9 +98,84 @@ exports.getMyTransactions = async (req, res) => {
 
     const skip = (page - 1) * limit;
 
+    const allowedTypes = [
+      "deposit",
+      "withdrawal",
+      "investment",
+      "investment_return",
+      "refund",
+      "adjustment",
+    ];
+
+    const allowedStatuses = [
+      "pending",
+      "completed",
+      "failed",
+      "reversed",
+    ];
+
+    const allowedDirections = ["credit", "debit"];
+
+    if (type && !allowedTypes.includes(type)) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Invalid transaction type.",
+      });
+    }
+
+    if (status && !allowedStatuses.includes(status)) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Invalid transaction status.",
+      });
+    }
+
+    if (direction && !allowedDirections.includes(direction)) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Invalid transaction direction.",
+      });
+    }
+
+    let parsedStartDate;
+    let parsedEndDate;
+
+    if (startDate) {
+      parsedStartDate = new Date(startDate);
+
+      if (Number.isNaN(parsedStartDate.getTime())) {
+        return res.status(400).json({
+          status: "fail",
+          message: "Invalid start date.",
+        });
+      }
+    }
+
+    if (endDate) {
+      parsedEndDate = new Date(endDate);
+
+      if (Number.isNaN(parsedEndDate.getTime())) {
+        return res.status(400).json({
+          status: "fail",
+          message: "Invalid end date.",
+        });
+      }
+    }
+
+    if (
+      parsedStartDate &&
+      parsedEndDate &&
+      parsedStartDate > parsedEndDate
+    ) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Start date cannot be after end date.",
+      });
+    }
+
     const wallet = await Wallet.findOne({
       investor: req.user._id,
-    });
+    }).select("_id");
 
     if (!wallet) {
       return res.status(200).json({
@@ -112,12 +200,31 @@ exports.getMyTransactions = async (req, res) => {
       wallet: wallet._id,
     };
 
+    if (type) filter.type = type;
+    if (status) filter.status = status;
+    if (direction) filter.direction = direction;
+
+    if (parsedStartDate || parsedEndDate) {
+      filter.createdAt = {};
+
+      if (parsedStartDate) {
+        filter.createdAt.$gte = parsedStartDate;
+      }
+
+      if (parsedEndDate) {
+        filter.createdAt.$lte = parsedEndDate;
+      }
+    }
+
     const [transactions, totalTransactions] = await Promise.all([
       WalletTransaction.find(filter)
-        .select("-metadata")
-        .sort({ createdAt: -1 })
+        .select(
+          "-metadata -__v",
+        )
+        .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
-        .limit(limit),
+        .limit(limit)
+        .lean(),
 
       WalletTransaction.countDocuments(filter),
     ]);
@@ -134,6 +241,13 @@ exports.getMyTransactions = async (req, res) => {
         totalPages,
         hasNextPage: page < totalPages,
         hasPreviousPage: page > 1,
+      },
+      filters: {
+        type: type || null,
+        status: status || null,
+        direction: direction || null,
+        startDate: startDate || null,
+        endDate: endDate || null,
       },
       data: {
         transactions,

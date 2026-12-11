@@ -1,4 +1,3 @@
-
 const express = require("express");
 
 const depositController = require("../controllers/depositController");
@@ -14,7 +13,7 @@ router.post(
   "/",
   authMiddleware.protect,
   authMiddleware.restrictTo("investor"),
-  depositController.createDepositRequest
+  depositController.createDepositRequest,
 );
 
 /* =========================================
@@ -25,7 +24,7 @@ router.get(
   "/my-deposits",
   authMiddleware.protect,
   authMiddleware.restrictTo("investor"),
-  depositController.getMyDeposits
+  depositController.getMyDeposits,
 );
 
 /* =========================================
@@ -36,7 +35,7 @@ router.get(
   "/my-deposits/:id",
   authMiddleware.protect,
   authMiddleware.restrictTo("investor"),
-  depositController.getMyDeposit
+  depositController.getMyDeposit,
 );
 
 /* =========================================
@@ -47,7 +46,14 @@ router.patch(
   "/my-deposits/:id/cancel",
   authMiddleware.protect,
   authMiddleware.restrictTo("investor"),
-  depositController.cancelMyDeposit
+  depositController.cancelMyDeposit,
+);
+
+router.patch(
+  "/my-deposits/:id/payment-details",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("investor"),
+  depositController.submitPaymentDetails,
 );
 
 module.exports = router;

@@ -1,18 +1,22 @@
+
 const express = require("express");
 
 const adminController = require("../controllers/adminController");
 const adminActivityController = require("../controllers/adminActivityController");
 const adminDepositController = require("../controllers/adminDepositController");
 const adminDepositReviewController = require("../controllers/adminDepositReviewController");
+const adminDepositProcessingController = require("../controllers/adminDepositProcessingController");
+const adminWalletController = require("../controllers/adminWalletController");
+const adminWalletAdjustmentController = require("../controllers/adminWalletAdjustmentController");
+const adminWithdrawalController = require("../controllers/adminWithdrawalController");
+const adminWithdrawalReviewController = require("../controllers/adminWithdrawalReviewController");
+const adminAnalyticsController = require("../controllers/adminAnalytisController");
 
 const authMiddleware = require("../middleware/authmiddleware");
 
 const router = express.Router();
 
-/* =========================================
-   ADMIN PROFILE AND OVERVIEW
-========================================= */
-
+// ADMIN PROFILE
 router.get(
   "/me",
   authMiddleware.protect,
@@ -20,6 +24,7 @@ router.get(
   adminController.getMyProfile,
 );
 
+// ADMIN OVERVIEW
 router.get(
   "/overview",
   authMiddleware.protect,
@@ -27,10 +32,7 @@ router.get(
   adminController.getOverview,
 );
 
-/* =========================================
-   ADMIN ACTIVITY LOGS
-========================================= */
-
+// ADMIN ACTIVITY LOGS
 router.get(
   "/activity-logs",
   authMiddleware.protect,
@@ -38,10 +40,7 @@ router.get(
   adminActivityController.getActivityLogs,
 );
 
-/* =========================================
-   DEPOSIT MANAGEMENT
-========================================= */
-
+// DEPOSIT MANAGEMENT
 router.get(
   "/deposits",
   authMiddleware.protect,
@@ -56,10 +55,6 @@ router.get(
   adminDepositController.getDeposit,
 );
 
-/* =========================================
-   DEPOSIT REVIEW
-========================================= */
-
 router.patch(
   "/deposits/:id/review",
   authMiddleware.protect,
@@ -73,5 +68,147 @@ router.patch(
   authMiddleware.restrictTo("admin"),
   adminDepositReviewController.rejectDeposit,
 );
+
+router.patch(
+  "/deposits/:id/process",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminDepositProcessingController.processDeposit,
+);
+
+// INVESTOR WALLET MANAGEMENT
+router.get(
+  "/wallets/:investorId",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWalletController.getInvestorWallet,
+);
+
+router.get(
+  "/wallets/:investorId/transactions",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWalletController.getInvestorWalletTransactions,
+);
+
+router.patch(
+  "/wallets/:investorId/freeze",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWalletController.freezeInvestorWallet,
+);
+
+router.patch(
+  "/wallets/:investorId/unfreeze",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWalletController.unfreezeInvestorWallet,
+);
+
+// ADMIN WALLET ADJUSTMENTS
+router.post(
+  "/wallets/:investorId/adjust",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWalletAdjustmentController.adjustInvestorWallet,
+);
+
+// WITHDRAWAL MANAGEMENT
+router.get(
+  "/withdrawals",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWithdrawalController.getAllWithdrawals,
+);
+
+/* =====================================================
+   GET WITHDRAWAL STATISTICS
+===================================================== */
+
+router.get(
+  "/withdrawals/statistics",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWithdrawalController.getWithdrawalStatistics,
+);
+
+router.get(
+  "/withdrawals/:id",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWithdrawalController.getWithdrawal,
+);
+
+
+/* =========================================
+   ADMIN WITHDRAWAL REVIEW
+========================================= */
+
+router.patch(
+  "/withdrawals/:id/review",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWithdrawalReviewController.startWithdrawalReview,
+);
+
+
+/* =========================================
+   ADMIN WITHDRAWAL REJECTION
+========================================= */
+
+router.patch(
+  "/withdrawals/:id/reject",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWithdrawalReviewController.rejectWithdrawal,
+);
+
+router.patch(
+  "/withdrawals/:id/approve",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWithdrawalReviewController.approveWithdrawal,
+);
+
+router.patch(
+  "/withdrawals/:id/process",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWithdrawalReviewController.processWithdrawal,
+);
+
+router.patch(
+  "/withdrawals/:id/complete",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWithdrawalReviewController.completeWithdrawal,
+);
+
+
+router.patch(
+  "/withdrawals/:id/fail",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWithdrawalReviewController.failWithdrawal,
+);
+
+router.get(
+  "/withdrawals/:id/history",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminWithdrawalController.getWithdrawalHistory,
+);
+
+/* =====================================================
+   ADMIN FINANCIAL ANALYTICS
+===================================================== */
+
+router.get(
+  "/analytics/financial",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminAnalyticsController.getFinancialAnalytics,
+);
+
 
 module.exports = router;

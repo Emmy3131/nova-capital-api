@@ -1,3 +1,4 @@
+
 const AdminActivityLog = require("../models/AdminActivityLogsModels");
 
 const logAdminActivity = async ({
@@ -8,6 +9,7 @@ const logAdminActivity = async ({
   resourceId = null,
   description,
   changes = [],
+  session = null,
 }) => {
   if (!req || !req.user || req.user.role !== "admin") {
     throw new Error("A valid administrator is required.");
@@ -17,8 +19,6 @@ const logAdminActivity = async ({
     throw new Error("An activity description is required.");
   }
 
-  // Investor activities use targetId.
-  // Deposit activities use resourceId.
   if (!targetId && !resourceId) {
     throw new Error("An activity target or resource ID is required.");
   }
@@ -33,17 +33,21 @@ const logAdminActivity = async ({
     userAgent: req.get("user-agent") || "",
   };
 
-  if (targetId) {
-    activityData.target = targetId;
+  if (targetId) activityData.target = targetId;
+  if (resourceId) activityData.resourceId = resourceId;
+
+  // When a session is supplied, save the log inside that transaction.
+  if (session) {
+    const [activity] = await AdminActivityLog.create(
+      [activityData],
+      { session },
+    );
+
+    return activity;
   }
 
-  if (resourceId) {
-    activityData.resourceId = resourceId;
-  }
-
-  const activity = await AdminActivityLog.create(activityData);
-
-  return activity;
+  // Existing callers can continue using the logger without a session.
+  return AdminActivityLog.create(activityData);
 };
 
 module.exports = logAdminActivity;

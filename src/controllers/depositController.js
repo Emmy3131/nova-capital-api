@@ -271,3 +271,117 @@ exports.cancelMyDeposit = async (req, res) => {
     });
   }
 };
+
+
+
+/* =====================================================
+   SUBMIT DEPOSIT PAYMENT DETAILS
+===================================================== */
+
+exports.submitPaymentDetails = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { paymentReference, proofOfPaymentUrl } = req.body;
+
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Invalid deposit ID.",
+      });
+    }
+
+    if (
+      typeof paymentReference !== "string" ||
+      paymentReference.trim().length < 3 ||
+      paymentReference.trim().length > 150
+    ) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Provide a valid payment reference between 3 and 150 characters.",
+      });
+    }
+
+    let validatedProofUrl;
+
+    if (proofOfPaymentUrl !== undefined && proofOfPaymentUrl !== "") {
+      if (typeof proofOfPaymentUrl !== "string") {
+        return res.status(400).json({
+          status: "fail",
+          message: "Proof of payment must be a valid HTTPS URL.",
+        });
+      }
+
+      try {
+        const parsedUrl = new URL(proofOfPaymentUrl);
+
+        if (parsedUrl.protocol !== "https:") {
+          throw new Error("HTTPS required");
+        }
+
+        validatedProofUrl = parsedUrl.toString();
+      } catch {
+        return res.status(400).json({
+          status: "fail",
+          message: "Provide a valid HTTPS proof-of-payment URL.",
+        });
+      }
+    }
+
+    const updateFields = {
+      paymentReference: paymentReference.trim(),
+    };
+
+    if (validatedProofUrl) {
+      updateFields.proofOfPaymentUrl = validatedProofUrl;
+    }
+
+    const deposit = await Deposit.findOneAndUpdate(
+      {
+        _id: id,
+        investor: req.user._id,
+        status: "pending",
+      },
+      {
+        $set: updateFields,
+      },
+      {
+        new: true,
+        runValidators: true,
+      }
+    ).select("-proofOfPaymentUrl");
+
+    if (!deposit) {
+      const existingDeposit = await Deposit.findOne({
+        _id: id,
+        investor: req.user._id,
+      });
+
+      if (!existingDeposit) {
+        return res.status(404).json({
+          status: "fail",
+          message: "Deposit request not found.",
+        });
+      }
+
+      return res.status(400).json({
+        status: "fail",
+        message: `Payment details cannot be submitted because this deposit is ${existingDeposit.status}.`,
+      });
+    }
+
+    return res.status(200).json({
+      status: "success",
+      message: "Payment details submitted successfully. Your payment is awaiting administrator verification.",
+      data: {
+        deposit,
+      },
+    });
+  } catch (error) {
+    console.error("Submit deposit payment details error:", error);
+
+    return res.status(500).json({
+      status: "error",
+      message: "Unable to submit deposit payment details.",
+    });
+  }
+};

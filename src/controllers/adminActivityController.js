@@ -23,7 +23,7 @@ exports.getActivityLogs = async (req, res) => {
 
     const perPage = Math.min(
       Math.max(parseInt(limit, 10) || 10, 1),
-      100
+      100,
     );
 
     const filter = {};
@@ -34,9 +34,17 @@ exports.getActivityLogs = async (req, res) => {
       "reactivate_investor",
       "review_deposit",
       "reject_deposit",
+      "process_deposit",
+      "freeze_wallet",
+      "unfreeze_wallet",
+      "adjust_wallet",
     ];
 
-    const allowedResourceTypes = ["investor", "deposit"];
+    const allowedResourceTypes = [
+      "investor",
+      "deposit",
+      "wallet",
+    ];
 
     const isValidObjectId = (id) =>
       /^[a-fA-F0-9]{24}$/.test(id);
@@ -94,7 +102,8 @@ exports.getActivityLogs = async (req, res) => {
       if (!allowedResourceTypes.includes(resourceType)) {
         return res.status(400).json({
           status: "fail",
-          message: "Invalid resource type. Use investor or deposit.",
+          message:
+            "Invalid resource type. Use investor, deposit, or wallet.",
         });
       }
 
@@ -124,12 +133,12 @@ exports.getActivityLogs = async (req, res) => {
 
       filter.resourceId = selectedResourceId;
 
-      // A depositId automatically identifies the resource as a deposit.
       if (depositId) {
         if (resourceType && resourceType !== "deposit") {
           return res.status(400).json({
             status: "fail",
-            message: "depositId can only be used with resourceType=deposit.",
+            message:
+              "depositId can only be used with resourceType=deposit.",
           });
         }
 
@@ -146,8 +155,11 @@ exports.getActivityLogs = async (req, res) => {
     const [activities, totalActivities] = await Promise.all([
       AdminActivityLog.find(filter)
         .populate("admin", "firstName lastName email role")
-        .populate("target", "firstName lastName email phone role status")
-        .sort({ createdAt: -1 })
+        .populate(
+          "target",
+          "firstName lastName email phone role status",
+        )
+        .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(perPage),
 

@@ -1,3 +1,4 @@
+
 const mongoose = require("mongoose");
 
 const adminActivityLogSchema = new mongoose.Schema(
@@ -15,15 +16,32 @@ const adminActivityLogSchema = new mongoose.Schema(
       type: String,
       required: true,
       enum: [
+        // Investor management.
         "update_investor",
         "suspend_investor",
         "reactivate_investor",
+
+        // Deposit management.
         "review_deposit",
         "reject_deposit",
+        "process_deposit",
+
+        // Wallet management.
+        "freeze_wallet",
+        "unfreeze_wallet",
+        "adjust_wallet",
+
+        // Withdrawal management.
+        "review_withdrawal",
+        "approve_withdrawal",
+        "reject_withdrawal",
+        "process_withdrawal",
+        "complete_withdrawal",
+        "fail_withdrawal",
       ],
     },
 
-    // Existing investor target field.
+    // Investor affected by the action.
     target: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -33,7 +51,7 @@ const adminActivityLogSchema = new mongoose.Schema(
     // Resource affected by the action.
     resourceType: {
       type: String,
-      enum: ["investor", "deposit"],
+      enum: ["investor", "deposit", "wallet", "withdrawal"],
       default: "investor",
     },
 
@@ -89,6 +107,7 @@ const adminActivityLogSchema = new mongoose.Schema(
 adminActivityLogSchema.index({ admin: 1, createdAt: -1 });
 adminActivityLogSchema.index({ target: 1, createdAt: -1 });
 adminActivityLogSchema.index({ action: 1, createdAt: -1 });
+
 adminActivityLogSchema.index({
   resourceType: 1,
   resourceId: 1,

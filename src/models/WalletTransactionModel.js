@@ -21,6 +21,8 @@ const walletTransactionSchema = new mongoose.Schema(
       enum: [
         "deposit",
         "withdrawal",
+        "withdrawal_reservation",
+        "withdrawal_release",
         "investment",
         "investment_return",
         "refund",
@@ -34,9 +36,14 @@ const walletTransactionSchema = new mongoose.Schema(
       required: true,
       validate: {
         validator: function (value) {
-          return Number(value.toString()) > 0;
+          if (!value) return false;
+
+          const amount = value.toString();
+
+          return /^\d+(\.\d{1,2})?$/.test(amount) && /[1-9]/.test(amount);
         },
-        message: "Transaction amount must be greater than zero.",
+        message:
+          "Transaction amount must be greater than zero and have no more than 2 decimal places.",
       },
     },
 
@@ -88,6 +95,17 @@ const walletTransactionSchema = new mongoose.Schema(
       ref: "User",
     },
 
+    completedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+
+    completedAt: {
+      type: Date,
+      default: null,
+    },
+
     metadata: {
       type: mongoose.Schema.Types.Mixed,
       default: {},
@@ -97,6 +115,10 @@ const walletTransactionSchema = new mongoose.Schema(
     timestamps: true,
   },
 );
+
+/* =====================================================
+   INDEXES
+===================================================== */
 
 walletTransactionSchema.index({ investor: 1, createdAt: -1 });
 walletTransactionSchema.index({ wallet: 1, createdAt: -1 });
