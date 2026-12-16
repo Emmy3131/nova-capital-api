@@ -3,7 +3,7 @@ const AdminActivityLog = require("../models/AdminActivityLogsModels");
 
 /* =====================================================
    GET ADMIN ACTIVITY LOGS
-   SEARCH, FILTER AND PAGINATION
+   FILTERING, POPULATION AND PAGINATION
 ===================================================== */
 
 exports.getActivityLogs = async (req, res) => {
@@ -19,6 +19,10 @@ exports.getActivityLogs = async (req, res) => {
       limit = 10,
     } = req.query;
 
+    /* =========================================
+       PAGINATION VALIDATION
+    ========================================= */
+
     const currentPage = Math.max(parseInt(page, 10) || 1, 1);
 
     const perPage = Math.min(
@@ -28,22 +32,40 @@ exports.getActivityLogs = async (req, res) => {
 
     const filter = {};
 
+    /* =========================================
+       ALLOWED ACTIONS
+    ========================================= */
+
     const allowedActions = [
+      // Investor management
       "update_investor",
       "suspend_investor",
       "reactivate_investor",
+
+      // Deposit management
       "review_deposit",
       "reject_deposit",
       "process_deposit",
+
+      // Wallet management
       "freeze_wallet",
       "unfreeze_wallet",
       "adjust_wallet",
+
+      // Withdrawal management
+      "review_withdrawal",
+      "approve_withdrawal",
+      "reject_withdrawal",
+      "process_withdrawal",
+      "complete_withdrawal",
+      "fail_withdrawal",
     ];
 
     const allowedResourceTypes = [
       "investor",
       "deposit",
       "wallet",
+      "withdrawal",
     ];
 
     const isValidObjectId = (id) =>
@@ -103,7 +125,7 @@ exports.getActivityLogs = async (req, res) => {
         return res.status(400).json({
           status: "fail",
           message:
-            "Invalid resource type. Use investor, deposit, or wallet.",
+            "Invalid resource type. Use investor, deposit, wallet, or withdrawal.",
         });
       }
 
@@ -147,7 +169,7 @@ exports.getActivityLogs = async (req, res) => {
     }
 
     /* =========================================
-       PAGINATION
+       PAGINATION QUERY
     ========================================= */
 
     const skip = (currentPage - 1) * perPage;

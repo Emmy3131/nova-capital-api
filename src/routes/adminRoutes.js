@@ -11,10 +11,12 @@ const adminWalletAdjustmentController = require("../controllers/adminWalletAdjus
 const adminWithdrawalController = require("../controllers/adminWithdrawalController");
 const adminWithdrawalReviewController = require("../controllers/adminWithdrawalReviewController");
 const adminAnalyticsController = require("../controllers/adminAnalytisController");
+const adminSettingsController = require("../controllers/adminSettingsController");
 
 const authMiddleware = require("../middleware/authmiddleware");
 
 const router = express.Router();
+
 
 // ADMIN PROFILE
 router.get(
@@ -208,6 +210,25 @@ router.get(
   authMiddleware.protect,
   authMiddleware.restrictTo("admin"),
   adminAnalyticsController.getFinancialAnalytics,
+);
+
+
+/* =========================================
+   ADMIN PLATFORM SETTINGS
+========================================= */
+
+router.get(
+  "/settings",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminSettingsController.getAdminSettings,
+);
+
+router.patch(
+  "/settings",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("admin"),
+  adminSettingsController.updateAdminSettings,
 );
 
 

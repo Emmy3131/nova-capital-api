@@ -5,8 +5,32 @@ const Wallet = require("../models/WalletModel");
 const WalletTransaction = require("../models/WalletTransactionModel");
 
 /* =====================================================
+   MONEY HELPERS
+   USE INTEGER CENTS TO AVOID FLOATING-POINT ERRORS
+===================================================== */
+
+const parseCents = (value) => {
+  const amount = String(value);
+
+  if (!/^\d+(\.\d{1,2})?$/.test(amount)) {
+    throw new Error("Invalid wallet monetary amount.");
+  }
+
+  const [whole, fraction = ""] = amount.split(".");
+
+  return BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"));
+};
+
+const formatCents = (cents) => {
+  const whole = cents / 100n;
+  const fraction = (cents % 100n).toString().padStart(2, "0");
+
+  return `${whole}.${fraction}`;
+};
+
+/* =====================================================
    GET MY WALLET
-   Creates a wallet if the investor does not have one.
+   CREATES A WALLET IF THE INVESTOR DOES NOT HAVE ONE
 ===================================================== */
 
 exports.getMyWallet = async (req, res) => {
@@ -28,6 +52,7 @@ exports.getMyWallet = async (req, res) => {
           investor: req.user._id,
           currency: "USD",
           balance: mongoose.Types.Decimal128.fromString("0.00"),
+          reservedBalance: mongoose.Types.Decimal128.fromString("0.00"),
         });
       } catch (error) {
         if (error.code === 11000) {
@@ -44,13 +69,32 @@ exports.getMyWallet = async (req, res) => {
       throw new Error("Wallet could not be retrieved or created.");
     }
 
+    const balanceCents = parseCents(wallet.balance.toString());
+
+    const reservedBalanceCents = wallet.reservedBalance
+      ? parseCents(wallet.reservedBalance.toString())
+      : 0n;
+
+    if (reservedBalanceCents > balanceCents) {
+      return res.status(409).json({
+        status: "fail",
+        message:
+          "Wallet reserved balance is invalid. Please contact support.",
+      });
+    }
+
+    const availableBalanceCents =
+      balanceCents - reservedBalanceCents;
+
     return res.status(200).json({
       status: "success",
       data: {
         wallet: {
           id: wallet._id,
           currency: wallet.currency,
-          balance: wallet.balance.toString(),
+          balance: formatCents(balanceCents),
+          reservedBalance: formatCents(reservedBalanceCents),
+          availableBalance: formatCents(availableBalanceCents),
           status: wallet.status,
           createdAt: wallet.createdAt,
           updatedAt: wallet.updatedAt,
@@ -218,9 +262,7 @@ exports.getMyTransactions = async (req, res) => {
 
     const [transactions, totalTransactions] = await Promise.all([
       WalletTransaction.find(filter)
-        .select(
-          "-metadata -__v",
-        )
+        .select("-metadata -__v")
         .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(limit)
