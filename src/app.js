@@ -9,23 +9,51 @@ const authRoutes = require("./routes/authRoutes");
 const investorRoutes = require("./routes/investorRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const investorManagementRoutes = require("./routes/investorManagementRoutes");
-const walletRoutes = require("./routes/walletRoutes")
+const walletRoutes = require("./routes/walletRoutes");
 const depositRoutes = require("./routes/depositRoutes");
 
 const app = express();
 
 /* =========================================
-   SECURITY MIDDLEWARE
+   CORS CONFIGURATION
 ========================================= */
+
+// Supports comma-separated CLIENT_URL values.
+const configuredOrigins = (process.env.CLIENT_URL || "")
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/$/, ""))
+  .filter(Boolean);
+
+const allowedOrigins = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "https://nova-capital-vert.vercel.app",
+  ...configuredOrigins,
+];
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    // Requests without an Origin header are allowed.
+    if (!origin) {
+      return callback(null, true);
+    }
+
+    const normalizedOrigin = origin.replace(/\/$/, "");
+
+    if (allowedOrigins.includes(normalizedOrigin)) {
+      return callback(null, true);
+    }
+
+    return callback(new Error("Origin not allowed by Nova Capital CORS."));
+  },
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+};
 
 app.use(helmet());
 
-app.use(
-  cors({
-    origin: process.env.CLIENT_URL,
-    credentials: true,
-  }),
-);
+app.use(cors(corsOptions));
 
 /* =========================================
    REQUEST PARSING
@@ -81,8 +109,9 @@ app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/investors", investorRoutes);
 app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1/admin/investors", investorManagementRoutes);
-app.use("/api/v1/wallet", walletRoutes)
+app.use("/api/v1/wallet", walletRoutes);
 app.use("/api/v1/deposits", depositRoutes);
+
 /* =========================================
    HANDLE UNKNOWN ROUTES
 ========================================= */
