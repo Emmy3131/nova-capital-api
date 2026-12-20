@@ -70,6 +70,17 @@ const userSchema = new mongoose.Schema(
       default: false,
     },
 
+    // Password recovery fields.
+    passwordResetToken: {
+      type: String,
+      select: false,
+    },
+
+    passwordResetExpires: {
+      type: Date,
+      select: false,
+    },
+
     passwordChangedAt: Date,
 
     tokenVersion: {
@@ -85,6 +96,8 @@ const userSchema = new mongoose.Schema(
     toJSON: {
       transform: function (doc, ret) {
         delete ret.password;
+        delete ret.passwordResetToken;
+        delete ret.passwordResetExpires;
         delete ret.__v;
         return ret;
       },
@@ -93,6 +106,8 @@ const userSchema = new mongoose.Schema(
     toObject: {
       transform: function (doc, ret) {
         delete ret.password;
+        delete ret.passwordResetToken;
+        delete ret.passwordResetExpires;
         delete ret.__v;
         return ret;
       },
