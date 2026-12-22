@@ -8,13 +8,16 @@ const AdminActivityLog = require("../models/AdminActivityLogsModels");
 /* =====================================================
    PROCESS AND CREDIT VERIFIED DEPOSIT
 
-   Uses MongoDB transactions to ensure:
-   1. Wallet is credited.
-   2. Wallet transaction is created.
-   3. Deposit is marked successful.
-   4. Admin activity is recorded.
+   Administrator must independently verify payment.
 
-   All operations succeed or fail together.
+   For crypto:
+   - Verify transaction on the relevant blockchain.
+   - Confirm receiving wallet address.
+   - Confirm network and cryptocurrency.
+   - Confirm amount received.
+   - Confirm transaction hash.
+
+   All database operations succeed or fail together.
 ===================================================== */
 
 exports.processDeposit = async (req, res) => {
@@ -29,7 +32,7 @@ exports.processDeposit = async (req, res) => {
        VALIDATE DEPOSIT ID
     ========================================= */
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
+    if (!mongoose.isValidObjectId(id)) {
       return res.status(400).json({
         status: "fail",
         message: "Invalid deposit ID.",
@@ -37,14 +40,14 @@ exports.processDeposit = async (req, res) => {
     }
 
     /* =========================================
-       VERIFY ADMIN CONFIRMATION
+       VALIDATE ADMIN CONFIRMATION
     ========================================= */
 
     if (paymentVerified !== true) {
       return res.status(400).json({
         status: "fail",
         message:
-          "You must confirm that the payment has actually been received.",
+          "You must confirm that the payment has actually been received and verified.",
       });
     }
 
@@ -54,16 +57,17 @@ exports.processDeposit = async (req, res) => {
     ) {
       return res.status(400).json({
         status: "fail",
-        message: "Please provide the verified bank transfer reference.",
+        message:
+          "Please provide the verified payment reference or transaction hash.",
       });
     }
 
     const verifiedReference = verifiedPaymentReference.trim();
 
-    if (verifiedReference.length > 150) {
+    if (verifiedReference.length > 200) {
       return res.status(400).json({
         status: "fail",
-        message: "Verified payment reference cannot exceed 150 characters.",
+        message: "Verified payment reference cannot exceed 200 characters.",
       });
     }
 
@@ -83,9 +87,7 @@ exports.processDeposit = async (req, res) => {
          FIND DEPOSIT
       ===================================== */
 
-      const deposit = await Deposit.findOne({
-        _id: id,
-      }).session(session);
+      const deposit = await Deposit.findById(id).session(session);
 
       if (!deposit) {
         throw new Error("DEPOSIT_NOT_FOUND");
@@ -103,12 +105,36 @@ exports.processDeposit = async (req, res) => {
          VERIFY PAYMENT REFERENCE
       ===================================== */
 
-      if (
-        !deposit.paymentReference ||
-        deposit.paymentReference.trim().toLowerCase() !==
+      if (deposit.paymentMethod === "crypto") {
+        if (!deposit.transactionHash) {
+          throw new Error("CRYPTO_TRANSACTION_HASH_MISSING");
+        }
+
+        if (
+          deposit.transactionHash.trim().toLowerCase() !==
           verifiedReference.toLowerCase()
-      ) {
-        throw new Error("PAYMENT_REFERENCE_MISMATCH");
+        ) {
+          throw new Error("PAYMENT_REFERENCE_MISMATCH");
+        }
+
+        // Initial supported cryptocurrency configuration.
+        const snapshot = deposit.paymentMethodSnapshot;
+
+        if (
+          !snapshot ||
+          snapshot.cryptoCurrency !== "USDT" ||
+          snapshot.network !== "TRC20"
+        ) {
+          throw new Error("UNSUPPORTED_CRYPTO_CONFIGURATION");
+        }
+      } else {
+        if (
+          !deposit.paymentReference ||
+          deposit.paymentReference.trim().toLowerCase() !==
+            verifiedReference.toLowerCase()
+        ) {
+          throw new Error("PAYMENT_REFERENCE_MISMATCH");
+        }
       }
 
       /* =====================================
@@ -164,7 +190,7 @@ exports.processDeposit = async (req, res) => {
       }
 
       /* =====================================
-         RECORD WALLET BALANCE BEFORE CREDIT
+         RECORD BALANCE BEFORE CREDIT
       ===================================== */
 
       walletBefore = wallet.balance;
@@ -222,6 +248,10 @@ exports.processDeposit = async (req, res) => {
               depositReference: deposit.reference,
               paymentMethod: deposit.paymentMethod,
               paymentReference: verifiedReference,
+              cryptoCurrency:
+                deposit.paymentMethodSnapshot?.cryptoCurrency || null,
+              network: deposit.paymentMethodSnapshot?.network || null,
+              transactionHash: deposit.transactionHash || null,
             },
           },
         ],
@@ -273,7 +303,7 @@ exports.processDeposit = async (req, res) => {
             action: "process_deposit",
             resourceType: "deposit",
             resourceId: deposit._id,
-            description: `Administrator successfully processed deposit ${deposit.reference} and credited the investor wallet.`,
+            description: `Administrator successfully verified and processed deposit ${deposit.reference}.`,
             changes: [
               {
                 field: "status",
@@ -288,6 +318,10 @@ exports.processDeposit = async (req, res) => {
               {
                 field: "creditedAmount",
                 newValue: amountString,
+              },
+              {
+                field: "paymentReference",
+                newValue: verifiedReference,
               },
             ],
             ipAddress: req.ip,
@@ -333,37 +367,58 @@ exports.processDeposit = async (req, res) => {
 
     const errors = {
       DEPOSIT_NOT_FOUND: [404, "Deposit request not found."],
+
       DEPOSIT_NOT_UNDER_REVIEW: [
         400,
         "Only deposits under review can be processed.",
       ],
+
       DEPOSIT_ALREADY_CREDITED: [
         409,
         "This deposit has already been credited.",
       ],
+
       PAYMENT_REFERENCE_MISMATCH: [
         400,
-        "The verified bank reference does not match the investor's submitted payment reference.",
+        "The verified payment reference does not match the investor's submitted reference.",
       ],
+
+      CRYPTO_TRANSACTION_HASH_MISSING: [
+        400,
+        "This cryptocurrency deposit has no submitted transaction hash.",
+      ],
+
+      UNSUPPORTED_CRYPTO_CONFIGURATION: [
+        400,
+        "This cryptocurrency or network configuration is not supported by the current verification workflow.",
+      ],
+
       INVALID_DEPOSIT_AMOUNT: [400, "The deposit amount is invalid."],
+
       UNSUPPORTED_DEPOSIT_CURRENCY: [
         400,
         "Only USD deposits can be processed.",
       ],
+
       WALLET_NOT_FOUND: [404, "Investor wallet not found."],
+
       WALLET_NOT_ACTIVE: [400, "The investor wallet is not active."],
+
       WALLET_CURRENCY_MISMATCH: [
         400,
         "Wallet and deposit currencies do not match.",
       ],
+
       DUPLICATE_WALLET_TRANSACTION: [
         409,
         "A wallet transaction already exists for this deposit.",
       ],
+
       WALLET_UPDATE_FAILED: [
         409,
         "Unable to update wallet balance. Please retry.",
       ],
+
       DEPOSIT_STATUS_UPDATE_FAILED: [
         409,
         "Unable to update deposit status. The transaction was cancelled.",

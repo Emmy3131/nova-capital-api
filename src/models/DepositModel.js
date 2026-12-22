@@ -1,4 +1,94 @@
+
 const mongoose = require("mongoose");
+
+/* =====================================================
+   PAYMENT METHOD SNAPSHOT
+
+   Preserves the payment instructions that existed
+   when the investor created the deposit.
+===================================================== */
+
+const paymentMethodSnapshotSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      trim: true,
+    },
+
+    type: {
+      type: String,
+      enum: [
+        "crypto",
+        "bank_transfer",
+        "card",
+        "mobile_money",
+        "other",
+      ],
+    },
+
+    currency: {
+      type: String,
+      trim: true,
+    },
+
+    cryptoCurrency: {
+      type: String,
+      trim: true,
+    },
+
+    network: {
+      type: String,
+      trim: true,
+    },
+
+    walletAddress: {
+      type: String,
+      trim: true,
+    },
+
+    qrCodeUrl: {
+      type: String,
+      trim: true,
+    },
+
+    bankName: {
+      type: String,
+      trim: true,
+    },
+
+    bankAccountName: {
+      type: String,
+      trim: true,
+    },
+
+    bankAccountNumber: {
+      type: String,
+      trim: true,
+    },
+
+    bankCode: {
+      type: String,
+      trim: true,
+    },
+
+    provider: {
+      type: String,
+      trim: true,
+    },
+
+    instructions: {
+      type: String,
+      trim: true,
+    },
+  },
+  {
+    _id: false,
+  }
+);
+
+/* =====================================================
+   DEPOSIT SCHEMA
+===================================================== */
 
 const depositSchema = new mongoose.Schema(
   {
@@ -36,18 +126,43 @@ const depositSchema = new mongoose.Schema(
       index: true,
     },
 
+    // Selected payment method type
     paymentMethod: {
       type: String,
-      enum: ["bank_transfer"],
+      enum: [
+        "crypto",
+        "bank_transfer",
+        "card",
+        "mobile_money",
+        "other",
+      ],
       default: "bank_transfer",
       required: true,
     },
 
+    // Original payment method configuration
+    paymentMethodId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "PaymentMethod",
+    },
+
+    paymentMethodSnapshot: {
+      type: paymentMethodSnapshotSchema,
+    },
+
+    // Investor's submitted payment reference
     paymentReference: {
       type: String,
       trim: true,
       minlength: 3,
       maxlength: 150,
+    },
+
+    // Cryptocurrency transaction hash
+    transactionHash: {
+      type: String,
+      trim: true,
+      maxlength: 200,
     },
 
     proofOfPaymentUrl: {
@@ -83,7 +198,7 @@ const depositSchema = new mongoose.Schema(
       type: Date,
     },
 
-    // Reserved for future wallet-credit processing
+    // Wallet credit processing timestamp
     creditedAt: {
       type: Date,
     },
@@ -102,11 +217,17 @@ const depositSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
-  },
+  }
 );
+
+/* =====================================================
+   INDEXES
+===================================================== */
 
 depositSchema.index({ investor: 1, createdAt: -1 });
 depositSchema.index({ status: 1, createdAt: -1 });
+depositSchema.index({ paymentMethodId: 1 });
+depositSchema.index({ transactionHash: 1 }, { sparse: true });
 
 const Deposit = mongoose.model("Deposit", depositSchema);
 

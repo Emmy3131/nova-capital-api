@@ -56,4 +56,11 @@ router.patch(
   depositController.submitPaymentDetails,
 );
 
+router.get(
+  "/payment-methods",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("investor"),
+  depositController.getAvailablePaymentMethods
+);
+
 module.exports = router;
