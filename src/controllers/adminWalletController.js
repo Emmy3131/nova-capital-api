@@ -7,6 +7,269 @@ const WalletTransaction = require("../models/WalletTransactionModel");
 const logAdminActivity = require("../utils/adminActivityLogger");
 
 /* =====================================================
+   COMMON HELPERS
+===================================================== */
+
+const escapeRegex = (value) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const getPagination = (query) => {
+  const page = Math.max(parseInt(query.page, 10) || 1, 1);
+  const limit = Math.min(
+    Math.max(parseInt(query.limit, 10) || 10, 1),
+    100,
+  );
+
+  return {
+    page,
+    limit,
+    skip: (page - 1) * limit,
+  };
+};
+
+const moneyString = (value) =>
+  value !== undefined && value !== null
+    ? value.toString()
+    : "0.00";
+
+/* =====================================================
+   GET ALL INVESTOR WALLETS
+   ADMIN ONLY
+
+   SUMMARY IS CALCULATED ACROSS ALL WALLETS,
+   NOT JUST THE CURRENT PAGE.
+===================================================== */
+
+exports.getAllInvestorWallets = async (req, res) => {
+  try {
+    const { search, status } = req.query;
+
+    const { page, limit, skip } = getPagination(req.query);
+
+    const allowedStatuses = ["active", "frozen"];
+
+    if (status && !allowedStatuses.includes(status)) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Invalid wallet status.",
+      });
+    }
+
+    const walletFilter = {};
+
+    if (status) {
+      walletFilter.status = status;
+    }
+
+    // Search investor records first.
+    if (search && search.trim()) {
+      const searchValue = search.trim().slice(0, 100);
+      const searchRegex = new RegExp(
+        escapeRegex(searchValue),
+        "i",
+      );
+
+      const matchingInvestors = await User.find({
+        role: "investor",
+        $or: [
+          { firstName: searchRegex },
+          { lastName: searchRegex },
+          { email: searchRegex },
+          { phone: searchRegex },
+        ],
+      })
+        .select("_id")
+        .lean();
+
+      const investorIds = matchingInvestors.map(
+        (investor) => investor._id,
+      );
+
+      walletFilter.investor = {
+        $in: investorIds,
+      };
+    } else {
+      // Only return wallets belonging to investors.
+      const investors = await User.find({
+        role: "investor",
+      })
+        .select("_id")
+        .lean();
+
+      walletFilter.investor = {
+        $in: investors.map((investor) => investor._id),
+      };
+    }
+
+    const [
+      wallets,
+      totalWallets,
+      summaryResult,
+    ] = await Promise.all([
+      Wallet.find(walletFilter)
+        .populate({
+          path: "investor",
+          select: "firstName lastName email phone status",
+        })
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+
+      Wallet.countDocuments(walletFilter),
+
+      // Overall summary: deliberately independent of filters
+      // and pagination.
+      Wallet.aggregate([
+        {
+          $group: {
+            _id: null,
+
+            totalWallets: {
+              $sum: 1,
+            },
+
+            totalBalance: {
+              $sum: "$balance",
+            },
+
+            totalReservedBalance: {
+              $sum: {
+                $ifNull: ["$reservedBalance", 0],
+              },
+            },
+
+            totalAvailableBalance: {
+              $sum: {
+                $subtract: [
+                  "$balance",
+                  {
+                    $ifNull: ["$reservedBalance", 0],
+                  },
+                ],
+              },
+            },
+
+            activeWallets: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$status", "active"] },
+                  1,
+                  0,
+                ],
+              },
+            },
+
+            frozenWallets: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$status", "frozen"] },
+                  1,
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
+    ]);
+
+    const summary = summaryResult[0] || {
+      totalWallets: 0,
+      totalBalance: "0.00",
+      totalReservedBalance: "0.00",
+      totalAvailableBalance: "0.00",
+      activeWallets: 0,
+      frozenWallets: 0,
+    };
+
+    const formattedWallets = wallets
+      .filter((wallet) => wallet.investor)
+      .map((wallet) => {
+        const balance = moneyString(wallet.balance);
+        const reservedBalance = moneyString(
+          wallet.reservedBalance,
+        );
+
+        const balanceCents = Math.round(
+          Number(balance) * 100,
+        );
+
+        const reservedCents = Math.round(
+          Number(reservedBalance) * 100,
+        );
+
+        return {
+          id: wallet._id,
+          investor: {
+            id: wallet.investor._id,
+            firstName: wallet.investor.firstName,
+            lastName: wallet.investor.lastName,
+            name: `${wallet.investor.firstName} ${wallet.investor.lastName}`,
+            email: wallet.investor.email,
+            phone: wallet.investor.phone,
+            status: wallet.investor.status,
+          },
+          currency: wallet.currency,
+          balance,
+          reservedBalance,
+          availableBalance: (
+            (balanceCents - reservedCents) / 100
+          ).toFixed(2),
+          status: wallet.status,
+          createdAt: wallet.createdAt,
+          updatedAt: wallet.updatedAt,
+        };
+      });
+
+    const totalPages = Math.ceil(totalWallets / limit);
+
+    return res.status(200).json({
+      status: "success",
+      results: formattedWallets.length,
+
+      pagination: {
+        currentPage: page,
+        perPage: limit,
+        totalWallets,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+
+      summary: {
+        totalWallets: summary.totalWallets,
+        totalBalance: moneyString(summary.totalBalance),
+        totalReservedBalance: moneyString(
+          summary.totalReservedBalance,
+        ),
+        totalAvailableBalance: moneyString(
+          summary.totalAvailableBalance,
+        ),
+        activeWallets: summary.activeWallets,
+        frozenWallets: summary.frozenWallets,
+      },
+
+      filters: {
+        search: search || null,
+        status: status || null,
+      },
+
+      data: {
+        wallets: formattedWallets,
+      },
+    });
+  } catch (error) {
+    console.error("Get all investor wallets error:", error);
+
+    return res.status(500).json({
+      status: "error",
+      message: "Unable to retrieve investor wallets.",
+    });
+  }
+};
+
+/* =====================================================
    GET AN INVESTOR'S WALLET
    ADMIN ONLY
 ===================================================== */
@@ -45,6 +308,15 @@ exports.getInvestorWallet = async (req, res) => {
       });
     }
 
+    const balance = moneyString(wallet.balance);
+    const reservedBalance = moneyString(
+      wallet.reservedBalance,
+    );
+
+    const availableCents =
+      Math.round(Number(balance) * 100) -
+      Math.round(Number(reservedBalance) * 100);
+
     return res.status(200).json({
       status: "success",
       data: {
@@ -52,7 +324,11 @@ exports.getInvestorWallet = async (req, res) => {
         wallet: {
           id: wallet._id,
           currency: wallet.currency,
-          balance: wallet.balance.toString(),
+          balance,
+          reservedBalance,
+          availableBalance: (
+            availableCents / 100
+          ).toFixed(2),
           status: wallet.status,
           createdAt: wallet.createdAt,
           updatedAt: wallet.updatedAt,
@@ -109,7 +385,12 @@ exports.getInvestorWalletTransactions = async (req, res) => {
       "adjustment",
     ];
 
-    const allowedStatuses = ["pending", "completed", "failed", "reversed"];
+    const allowedStatuses = [
+      "pending",
+      "completed",
+      "failed",
+      "reversed",
+    ];
 
     const allowedDirections = ["credit", "debit"];
 
@@ -134,18 +415,11 @@ exports.getInvestorWalletTransactions = async (req, res) => {
       });
     }
 
-    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
-
-    const limit = Math.min(
-      Math.max(parseInt(req.query.limit, 10) || 10, 1),
-      100,
-    );
-
-    const skip = (page - 1) * limit;
+    const { page, limit, skip } = getPagination(req.query);
 
     const wallet = await Wallet.findOne({
       investor: investor._id,
-    }).select("_id currency balance status");
+    }).select("_id currency balance reservedBalance status");
 
     if (!wallet) {
       return res.status(404).json({
@@ -163,7 +437,10 @@ exports.getInvestorWalletTransactions = async (req, res) => {
     if (status) filter.status = status;
     if (direction) filter.direction = direction;
 
-    const [transactions, totalTransactions] = await Promise.all([
+    const [
+      transactions,
+      totalTransactions,
+    ] = await Promise.all([
       WalletTransaction.find(filter)
         .select("-metadata -__v")
         .sort({ createdAt: -1, _id: -1 })
@@ -176,15 +453,30 @@ exports.getInvestorWalletTransactions = async (req, res) => {
 
     const totalPages = Math.ceil(totalTransactions / limit);
 
+    const balance = moneyString(wallet.balance);
+    const reservedBalance = moneyString(
+      wallet.reservedBalance,
+    );
+
+    const availableCents =
+      Math.round(Number(balance) * 100) -
+      Math.round(Number(reservedBalance) * 100);
+
     return res.status(200).json({
       status: "success",
       results: transactions.length,
       investor,
+
       wallet: {
         currency: wallet.currency,
-        balance: wallet.balance.toString(),
+        balance,
+        reservedBalance,
+        availableBalance: (
+          availableCents / 100
+        ).toFixed(2),
         status: wallet.status,
       },
+
       pagination: {
         currentPage: page,
         perPage: limit,
@@ -193,17 +485,22 @@ exports.getInvestorWalletTransactions = async (req, res) => {
         hasNextPage: page < totalPages,
         hasPreviousPage: page > 1,
       },
+
       filters: {
         type: type || null,
         status: status || null,
         direction: direction || null,
       },
+
       data: {
         transactions,
       },
     });
   } catch (error) {
-    console.error("Get investor wallet transactions error:", error);
+    console.error(
+      "Get investor wallet transactions error:",
+      error,
+    );
 
     return res.status(500).json({
       status: "error",
@@ -219,7 +516,14 @@ exports.getInvestorWalletTransactions = async (req, res) => {
 
 exports.getAllWalletTransactions = async (req, res) => {
   try {
-    const { type, status, direction, search, startDate, endDate } = req.query;
+    const {
+      type,
+      status,
+      direction,
+      search,
+      startDate,
+      endDate,
+    } = req.query;
 
     const allowedTypes = [
       "deposit",
@@ -232,7 +536,12 @@ exports.getAllWalletTransactions = async (req, res) => {
       "adjustment",
     ];
 
-    const allowedStatuses = ["pending", "completed", "failed", "reversed"];
+    const allowedStatuses = [
+      "pending",
+      "completed",
+      "failed",
+      "reversed",
+    ];
 
     const allowedDirections = ["credit", "debit"];
 
@@ -257,14 +566,7 @@ exports.getAllWalletTransactions = async (req, res) => {
       });
     }
 
-    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
-
-    const limit = Math.min(
-      Math.max(parseInt(req.query.limit, 10) || 10, 1),
-      100,
-    );
-
-    const skip = (page - 1) * limit;
+    const { page, limit, skip } = getPagination(req.query);
 
     const filter = {};
 
@@ -272,7 +574,6 @@ exports.getAllWalletTransactions = async (req, res) => {
     if (status) filter.status = status;
     if (direction) filter.direction = direction;
 
-    // Date filtering.
     if (startDate || endDate) {
       const createdAt = {};
 
@@ -307,13 +608,12 @@ exports.getAllWalletTransactions = async (req, res) => {
       filter.createdAt = createdAt;
     }
 
-    // Search by transaction reference or investor details.
     if (search && search.trim()) {
       const searchValue = search.trim().slice(0, 100);
-
-      const escapedSearch = searchValue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-      const searchRegex = new RegExp(escapedSearch, "i");
+      const searchRegex = new RegExp(
+        escapeRegex(searchValue),
+        "i",
+      );
 
       const matchingInvestors = await User.find({
         role: "investor",
@@ -326,7 +626,9 @@ exports.getAllWalletTransactions = async (req, res) => {
         .select("_id")
         .lean();
 
-      const investorIds = matchingInvestors.map((investor) => investor._id);
+      const investorIds = matchingInvestors.map(
+        (investor) => investor._id,
+      );
 
       filter.$or = [
         { reference: searchRegex },
@@ -334,7 +636,11 @@ exports.getAllWalletTransactions = async (req, res) => {
       ];
     }
 
-    const [transactions, totalTransactions, summaryResult] = await Promise.all([
+    const [
+      transactions,
+      totalTransactions,
+      summaryResult,
+    ] = await Promise.all([
       WalletTransaction.find(filter)
         .select("-metadata -__v")
         .populate({
@@ -348,7 +654,6 @@ exports.getAllWalletTransactions = async (req, res) => {
 
       WalletTransaction.countDocuments(filter),
 
-      // Overall transaction counts, independent of table filters.
       WalletTransaction.aggregate([
         {
           $group: {
@@ -360,19 +665,31 @@ exports.getAllWalletTransactions = async (req, res) => {
 
             deposits: {
               $sum: {
-                $cond: [{ $eq: ["$type", "deposit"] }, 1, 0],
+                $cond: [
+                  { $eq: ["$type", "deposit"] },
+                  1,
+                  0,
+                ],
               },
             },
 
             withdrawals: {
               $sum: {
-                $cond: [{ $eq: ["$type", "withdrawal"] }, 1, 0],
+                $cond: [
+                  { $eq: ["$type", "withdrawal"] },
+                  1,
+                  0,
+                ],
               },
             },
 
             investmentTransactions: {
               $sum: {
-                $cond: [{ $eq: ["$type", "investment"] }, 1, 0],
+                $cond: [
+                  { $eq: ["$type", "investment"] },
+                  1,
+                  0,
+                ],
               },
             },
           },
@@ -507,7 +824,6 @@ const updateInvestorWalletStatus = async ({
         throw error;
       }
 
-      // The audit log uses the same MongoDB transaction.
       await logAdminActivity({
         req,
         action,
@@ -528,6 +844,15 @@ const updateInvestorWalletStatus = async ({
       updatedWallet = wallet;
     });
 
+    const balance = moneyString(updatedWallet.balance);
+    const reservedBalance = moneyString(
+      updatedWallet.reservedBalance,
+    );
+
+    const availableCents =
+      Math.round(Number(balance) * 100) -
+      Math.round(Number(reservedBalance) * 100);
+
     return res.status(200).json({
       status: "success",
       message: successMessage,
@@ -536,7 +861,11 @@ const updateInvestorWalletStatus = async ({
         wallet: {
           id: updatedWallet._id,
           currency: updatedWallet.currency,
-          balance: updatedWallet.balance.toString(),
+          balance,
+          reservedBalance,
+          availableBalance: (
+            availableCents / 100
+          ).toFixed(2),
           status: updatedWallet.status,
         },
       },
