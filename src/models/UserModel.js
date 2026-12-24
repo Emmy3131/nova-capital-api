@@ -89,6 +89,72 @@ const userSchema = new mongoose.Schema(
     },
 
     lastLoginAt: Date,
+
+    // Investor account preferences.
+    settings: {
+      language: {
+        type: String,
+        enum: ["English"],
+        default: "English",
+      },
+
+      currency: {
+        type: String,
+        enum: ["USD"],
+        default: "USD",
+      },
+
+      timezone: {
+        type: String,
+        default: "Africa/Lagos",
+      },
+
+      emailNotifications: {
+        type: Boolean,
+        default: true,
+      },
+
+      depositAlerts: {
+        type: Boolean,
+        default: true,
+      },
+
+      withdrawalAlerts: {
+        type: Boolean,
+        default: true,
+      },
+
+      investmentAlerts: {
+        type: Boolean,
+        default: true,
+      },
+
+      securityAlerts: {
+        type: Boolean,
+        default: true,
+      },
+
+      marketingEmails: {
+        type: Boolean,
+        default: false,
+      },
+
+      loginAlerts: {
+        type: Boolean,
+        default: true,
+      },
+
+      profileVisibility: {
+        type: String,
+        enum: ["private", "public"],
+        default: "private",
+      },
+
+      compactMode: {
+        type: Boolean,
+        default: false,
+      },
+    },
   },
   {
     timestamps: true,

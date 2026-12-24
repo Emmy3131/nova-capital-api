@@ -1,4 +1,3 @@
-
 const express = require("express");
 
 const investorController = require("../controllers/investorController");
@@ -16,6 +15,24 @@ router.get(
   authMiddleware.protect,
   authMiddleware.restrictTo("investor"),
   investorController.getMyProfile,
+);
+
+/* =========================================
+   INVESTOR SETTINGS ROUTES
+========================================= */
+
+router.get(
+  "/settings",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("investor"),
+  investorController.getMySettings,
+);
+
+router.patch(
+  "/settings",
+  authMiddleware.protect,
+  authMiddleware.restrictTo("investor"),
+  investorController.updateMySettings,
 );
 
 /* =========================================
@@ -46,7 +63,6 @@ router.get(
   withdrawalController.getMyWithdrawal,
 );
 
-
 /* =========================================
    CANCEL INVESTOR WITHDRAWAL
 ========================================= */
@@ -57,7 +73,5 @@ router.patch(
   authMiddleware.restrictTo("investor"),
   withdrawalController.cancelMyWithdrawal,
 );
-
-
 
 module.exports = router;
