@@ -108,6 +108,11 @@ router.patch(
 
 // INVESTOR WALLET MANAGEMENT
 router.get(
+  "/wallets/transactions",
+  adminWalletController.getAllWalletTransactions
+);
+
+router.get(
   "/wallets/:investorId",
   authMiddleware.protect,
   authMiddleware.restrictTo("admin"),
@@ -235,11 +240,6 @@ router.patch(
   authMiddleware.protect,
   authMiddleware.restrictTo("admin"),
   adminSettingsController.updateAdminSettings
-);
-
-router.get(
-  "/wallets/transactions",
-  adminWalletController.getAllWalletTransactions
 );
 
 module.exports = router;
