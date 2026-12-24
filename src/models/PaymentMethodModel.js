@@ -59,12 +59,17 @@ const paymentMethodSchema = new mongoose.Schema(
       trim: true,
     },
 
-    accountName: {
+    bankAccountName: {
       type: String,
       trim: true,
     },
 
-    accountNumber: {
+    bankAccountNumber: {
+      type: String,
+      trim: true,
+    },
+
+    bankCode: {
       type: String,
       trim: true,
     },
@@ -82,12 +87,12 @@ const paymentMethodSchema = new mongoose.Schema(
       maxlength: 2000,
     },
 
-    minimumAmount: {
+    minAmount: {
       type: mongoose.Schema.Types.Decimal128,
       default: null,
     },
 
-    maximumAmount: {
+    maxAmount: {
       type: mongoose.Schema.Types.Decimal128,
       default: null,
     },

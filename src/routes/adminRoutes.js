@@ -237,4 +237,9 @@ router.patch(
   adminSettingsController.updateAdminSettings
 );
 
+router.get(
+  "/wallets/transactions",
+  adminWalletController.getAllWalletTransactions
+);
+
 module.exports = router;

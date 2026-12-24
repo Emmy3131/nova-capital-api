@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const User = require("../models/UserModel");
@@ -102,18 +101,15 @@ exports.getInvestorWalletTransactions = async (req, res) => {
     const allowedTypes = [
       "deposit",
       "withdrawal",
+      "withdrawal_reservation",
+      "withdrawal_release",
       "investment",
       "investment_return",
       "refund",
       "adjustment",
     ];
 
-    const allowedStatuses = [
-      "pending",
-      "completed",
-      "failed",
-      "reversed",
-    ];
+    const allowedStatuses = ["pending", "completed", "failed", "reversed"];
 
     const allowedDirections = ["credit", "debit"];
 
@@ -212,6 +208,226 @@ exports.getInvestorWalletTransactions = async (req, res) => {
     return res.status(500).json({
       status: "error",
       message: "Unable to retrieve investor wallet transactions.",
+    });
+  }
+};
+
+/* =====================================================
+   GET ALL INVESTOR WALLET TRANSACTIONS
+   ADMIN ONLY
+===================================================== */
+
+exports.getAllWalletTransactions = async (req, res) => {
+  try {
+    const { type, status, direction, search, startDate, endDate } = req.query;
+
+    const allowedTypes = [
+      "deposit",
+      "withdrawal",
+      "withdrawal_reservation",
+      "withdrawal_release",
+      "investment",
+      "investment_return",
+      "refund",
+      "adjustment",
+    ];
+
+    const allowedStatuses = ["pending", "completed", "failed", "reversed"];
+
+    const allowedDirections = ["credit", "debit"];
+
+    if (type && !allowedTypes.includes(type)) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Invalid transaction type.",
+      });
+    }
+
+    if (status && !allowedStatuses.includes(status)) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Invalid transaction status.",
+      });
+    }
+
+    if (direction && !allowedDirections.includes(direction)) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Invalid transaction direction.",
+      });
+    }
+
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+
+    const limit = Math.min(
+      Math.max(parseInt(req.query.limit, 10) || 10, 1),
+      100,
+    );
+
+    const skip = (page - 1) * limit;
+
+    const filter = {};
+
+    if (type) filter.type = type;
+    if (status) filter.status = status;
+    if (direction) filter.direction = direction;
+
+    // Date filtering.
+    if (startDate || endDate) {
+      const createdAt = {};
+
+      if (startDate) {
+        const start = new Date(startDate);
+
+        if (Number.isNaN(start.getTime())) {
+          return res.status(400).json({
+            status: "fail",
+            message: "Invalid start date.",
+          });
+        }
+
+        start.setHours(0, 0, 0, 0);
+        createdAt.$gte = start;
+      }
+
+      if (endDate) {
+        const end = new Date(endDate);
+
+        if (Number.isNaN(end.getTime())) {
+          return res.status(400).json({
+            status: "fail",
+            message: "Invalid end date.",
+          });
+        }
+
+        end.setHours(23, 59, 59, 999);
+        createdAt.$lte = end;
+      }
+
+      filter.createdAt = createdAt;
+    }
+
+    // Search by transaction reference or investor details.
+    if (search && search.trim()) {
+      const searchValue = search.trim().slice(0, 100);
+
+      const escapedSearch = searchValue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+      const searchRegex = new RegExp(escapedSearch, "i");
+
+      const matchingInvestors = await User.find({
+        role: "investor",
+        $or: [
+          { firstName: searchRegex },
+          { lastName: searchRegex },
+          { email: searchRegex },
+        ],
+      })
+        .select("_id")
+        .lean();
+
+      const investorIds = matchingInvestors.map((investor) => investor._id);
+
+      filter.$or = [
+        { reference: searchRegex },
+        { investor: { $in: investorIds } },
+      ];
+    }
+
+    const [transactions, totalTransactions, summaryResult] = await Promise.all([
+      WalletTransaction.find(filter)
+        .select("-metadata -__v")
+        .populate({
+          path: "investor",
+          select: "firstName lastName email",
+        })
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+
+      WalletTransaction.countDocuments(filter),
+
+      // Overall transaction counts, independent of table filters.
+      WalletTransaction.aggregate([
+        {
+          $group: {
+            _id: null,
+
+            totalTransactions: {
+              $sum: 1,
+            },
+
+            deposits: {
+              $sum: {
+                $cond: [{ $eq: ["$type", "deposit"] }, 1, 0],
+              },
+            },
+
+            withdrawals: {
+              $sum: {
+                $cond: [{ $eq: ["$type", "withdrawal"] }, 1, 0],
+              },
+            },
+
+            investmentTransactions: {
+              $sum: {
+                $cond: [{ $eq: ["$type", "investment"] }, 1, 0],
+              },
+            },
+          },
+        },
+      ]),
+    ]);
+
+    const summary = summaryResult[0] || {
+      totalTransactions: 0,
+      deposits: 0,
+      withdrawals: 0,
+      investmentTransactions: 0,
+    };
+
+    const totalPages = Math.ceil(totalTransactions / limit);
+
+    return res.status(200).json({
+      status: "success",
+      results: transactions.length,
+
+      pagination: {
+        currentPage: page,
+        perPage: limit,
+        totalTransactions,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+
+      summary: {
+        totalTransactions: summary.totalTransactions,
+        deposits: summary.deposits,
+        withdrawals: summary.withdrawals,
+        investmentTransactions: summary.investmentTransactions,
+      },
+
+      filters: {
+        type: type || null,
+        status: status || null,
+        direction: direction || null,
+        search: search || null,
+        startDate: startDate || null,
+        endDate: endDate || null,
+      },
+
+      data: {
+        transactions,
+      },
+    });
+  } catch (error) {
+    console.error("Get all wallet transactions error:", error);
+
+    return res.status(500).json({
+      status: "error",
+      message: "Unable to retrieve all wallet transactions.",
     });
   }
 };
