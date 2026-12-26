@@ -12,13 +12,16 @@ const investorManagementRoutes = require("./routes/investorManagementRoutes");
 const walletRoutes = require("./routes/walletRoutes");
 const depositRoutes = require("./routes/depositRoutes");
 
+// GLOBAL ERROR MIDDLEWARE
+const notFoundMiddleware = require("./middleware/notFoundMiddleware");
+const errorMiddleware = require("./middleware/errorMiddleware");
+
 const app = express();
 
 /* =========================================
    CORS CONFIGURATION
 ========================================= */
 
-// Supports comma-separated CLIENT_URL values.
 const configuredOrigins = (process.env.CLIENT_URL || "")
   .split(",")
   .map((origin) => origin.trim().replace(/\/$/, ""))
@@ -33,7 +36,6 @@ const allowedOrigins = [
 
 const corsOptions = {
   origin: (origin, callback) => {
-    // Requests without an Origin header are allowed.
     if (!origin) {
       return callback(null, true);
     }
@@ -44,7 +46,9 @@ const corsOptions = {
       return callback(null, true);
     }
 
-    return callback(new Error("Origin not allowed by Nova Capital CORS."));
+    return callback(
+      new Error("Origin not allowed by Nova Capital CORS.")
+    );
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -52,7 +56,6 @@ const corsOptions = {
 };
 
 app.use(helmet());
-
 app.use(cors(corsOptions));
 
 /* =========================================
@@ -102,7 +105,7 @@ app.get("/api/health", (req, res) => {
 });
 
 /* =========================================
-   AUTHENTICATION ROUTES
+   API ROUTES
 ========================================= */
 
 app.use("/api/v1/auth", authRoutes);
@@ -113,15 +116,18 @@ app.use("/api/v1/wallet", walletRoutes);
 app.use("/api/v1/deposits", depositRoutes);
 
 /* =========================================
-   HANDLE UNKNOWN ROUTES
+   NOT FOUND MIDDLEWARE
+   MUST COME AFTER ALL ROUTES
 ========================================= */
 
-app.all("/{*splat}", (req, res) => {
-  res.status(404).json({
-    status: "fail",
-    message: `Cannot find ${req.originalUrl} on this server.`,
-  });
-});
+app.use(notFoundMiddleware);
+
+/* =========================================
+   GLOBAL ERROR HANDLER
+   MUST BE THE LAST MIDDLEWARE
+========================================= */
+
+app.use(errorMiddleware);
 
 /* =========================================
    EXPORT APPLICATION

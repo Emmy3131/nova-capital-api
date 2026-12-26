@@ -1,5 +1,9 @@
+
 const Deposit = require("../models/DepositModel");
 const Withdrawal = require("../models/WithdrawalModel");
+
+const AppError = require("../utils/AppError");
+const catchAsync = require("../utils/catchAsync");
 
 /* =====================================================
    MONEY HELPERS
@@ -12,7 +16,8 @@ const toCents = (value) => {
   const negative = raw.startsWith("-");
   const normalized = negative ? raw.slice(1) : raw;
 
-  const [wholePart = "0", fractionPart = ""] = normalized.split(".");
+  const [wholePart = "0", fractionPart = ""] =
+    normalized.split(".");
 
   const whole = BigInt(wholePart || "0");
   const fraction = BigInt((fractionPart + "00").slice(0, 2));
@@ -104,7 +109,7 @@ const buildDailySeries = ({
           count: record.count,
           amount: toCents(record.amount),
         },
-      ]),
+      ])
     );
   };
 
@@ -130,22 +135,22 @@ const buildDailySeries = ({
 
       depositRequestsCount: depositRequest?.count || 0,
       depositRequestedAmount: formatCents(
-        depositRequest?.amount || 0n,
+        depositRequest?.amount || 0n
       ),
 
       successfulDepositsCount: successfulDeposit?.count || 0,
       successfulDepositsAmount: formatCents(
-        successfulDeposit?.amount || 0n,
+        successfulDeposit?.amount || 0n
       ),
 
       withdrawalRequestsCount: withdrawalRequest?.count || 0,
       withdrawalRequestedAmount: formatCents(
-        withdrawalRequest?.amount || 0n,
+        withdrawalRequest?.amount || 0n
       ),
 
       successfulWithdrawalsCount: successfulWithdrawal?.count || 0,
       successfulWithdrawalsAmount: formatCents(
-        successfulWithdrawal?.amount || 0n,
+        successfulWithdrawal?.amount || 0n
       ),
     });
 
@@ -177,46 +182,46 @@ const calculateTotals = (daily) => {
   for (const day of daily) {
     totals.depositRequestsCount += day.depositRequestsCount;
     totals.depositRequestedAmount += toCents(
-      day.depositRequestedAmount,
+      day.depositRequestedAmount
     );
 
     totals.successfulDepositsCount += day.successfulDepositsCount;
     totals.successfulDepositsAmount += toCents(
-      day.successfulDepositsAmount,
+      day.successfulDepositsAmount
     );
 
     totals.withdrawalRequestsCount += day.withdrawalRequestsCount;
     totals.withdrawalRequestedAmount += toCents(
-      day.withdrawalRequestedAmount,
+      day.withdrawalRequestedAmount
     );
 
     totals.successfulWithdrawalsCount +=
       day.successfulWithdrawalsCount;
 
     totals.successfulWithdrawalsAmount += toCents(
-      day.successfulWithdrawalsAmount,
+      day.successfulWithdrawalsAmount
     );
   }
 
   return {
     depositRequestsCount: totals.depositRequestsCount,
     depositRequestedAmount: formatCents(
-      totals.depositRequestedAmount,
+      totals.depositRequestedAmount
     ),
 
     successfulDepositsCount: totals.successfulDepositsCount,
     successfulDepositsAmount: formatCents(
-      totals.successfulDepositsAmount,
+      totals.successfulDepositsAmount
     ),
 
     withdrawalRequestsCount: totals.withdrawalRequestsCount,
     withdrawalRequestedAmount: formatCents(
-      totals.withdrawalRequestedAmount,
+      totals.withdrawalRequestedAmount
     ),
 
     successfulWithdrawalsCount: totals.successfulWithdrawalsCount,
     successfulWithdrawalsAmount: formatCents(
-      totals.successfulWithdrawalsAmount,
+      totals.successfulWithdrawalsAmount
     ),
   };
 };
@@ -226,108 +231,99 @@ const calculateTotals = (daily) => {
    GET /api/v1/admin/analytics/financial
 ===================================================== */
 
-exports.getFinancialAnalytics = async (req, res) => {
-  try {
-    const allowedRanges = {
-      "7d": 7,
-      "30d": 30,
-      "90d": 90,
-    };
+exports.getFinancialAnalytics = catchAsync(async (req, res) => {
+  const allowedRanges = {
+    "7d": 7,
+    "30d": 30,
+    "90d": 90,
+  };
 
-    const range = req.query.range || "30d";
+  const range = req.query.range || "30d";
 
-    if (!Object.prototype.hasOwnProperty.call(allowedRanges, range)) {
-      return res.status(400).json({
-        status: "error",
-        message: "Invalid analytics range. Use 7d, 30d, or 90d.",
-      });
-    }
+  if (!Object.prototype.hasOwnProperty.call(allowedRanges, range)) {
+    throw new AppError(
+      "Invalid analytics range. Use 7d, 30d, or 90d.",
+      400
+    );
+  }
 
-    const days = allowedRanges[range];
+  const days = allowedRanges[range];
 
-    // Use UTC calendar boundaries consistently.
-    const endDate = new Date();
-    endDate.setUTCHours(0, 0, 0, 0);
-    endDate.setUTCDate(endDate.getUTCDate() + 1);
+  // Use UTC calendar boundaries consistently.
+  const endDate = new Date();
+  endDate.setUTCHours(0, 0, 0, 0);
+  endDate.setUTCDate(endDate.getUTCDate() + 1);
 
-    const startDate = new Date(endDate);
-    startDate.setUTCDate(startDate.getUTCDate() - days);
+  const startDate = new Date(endDate);
+  startDate.setUTCDate(startDate.getUTCDate() - days);
 
-    // Run all four aggregations concurrently.
-    const [
-      depositRequests,
-      successfulDeposits,
-      withdrawalRequests,
-      successfulWithdrawals,
-    ] = await Promise.all([
-      aggregateDailyRecords({
-        Model: Deposit,
-        dateField: "createdAt",
-        startDate,
-        endDate,
-      }),
-
-      aggregateDailyRecords({
-        Model: Deposit,
-        dateField: "creditedAt",
-        startDate,
-        endDate,
-        successfulOnly: true,
-      }),
-
-      aggregateDailyRecords({
-        Model: Withdrawal,
-        dateField: "createdAt",
-        startDate,
-        endDate,
-      }),
-
-      aggregateDailyRecords({
-        Model: Withdrawal,
-        dateField: "completedAt",
-        startDate,
-        endDate,
-        successfulOnly: true,
-      }),
-    ]);
-
-    const daily = buildDailySeries({
+  // Run all four aggregations concurrently.
+  const [
+    depositRequests,
+    successfulDeposits,
+    withdrawalRequests,
+    successfulWithdrawals,
+  ] = await Promise.all([
+    aggregateDailyRecords({
+      Model: Deposit,
+      dateField: "createdAt",
       startDate,
       endDate,
-      depositRequests,
-      successfulDeposits,
-      withdrawalRequests,
-      successfulWithdrawals,
-    });
+    }),
 
-    const totals = calculateTotals(daily);
+    aggregateDailyRecords({
+      Model: Deposit,
+      dateField: "creditedAt",
+      startDate,
+      endDate,
+      successfulOnly: true,
+    }),
 
-    return res.status(200).json({
-      status: "success",
-      message: "Financial analytics retrieved successfully.",
+    aggregateDailyRecords({
+      Model: Withdrawal,
+      dateField: "createdAt",
+      startDate,
+      endDate,
+    }),
 
-      data: {
-        currency: "USD",
-        range,
-        timezone: "UTC",
+    aggregateDailyRecords({
+      Model: Withdrawal,
+      dateField: "completedAt",
+      startDate,
+      endDate,
+      successfulOnly: true,
+    }),
+  ]);
 
-        period: {
-          from: startDate.toISOString().slice(0, 10),
-          to: new Date(endDate.getTime() - 86400000)
-            .toISOString()
-            .slice(0, 10),
-        },
+  const daily = buildDailySeries({
+    startDate,
+    endDate,
+    depositRequests,
+    successfulDeposits,
+    withdrawalRequests,
+    successfulWithdrawals,
+  });
 
-        totals,
-        daily,
+  const totals = calculateTotals(daily);
+
+  res.status(200).json({
+    status: "success",
+    message: "Financial analytics retrieved successfully.",
+
+    data: {
+      currency: "USD",
+      range,
+      timezone: "UTC",
+
+      period: {
+        from: startDate.toISOString().slice(0, 10),
+        to: new Date(endDate.getTime() - 86400000)
+          .toISOString()
+          .slice(0, 10),
       },
-    });
-  } catch (error) {
-    console.error("Admin Financial Analytics Error:", error);
 
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to retrieve financial analytics.",
-    });
-  }
-};
+      totals,
+      daily,
+    },
+  });
+});

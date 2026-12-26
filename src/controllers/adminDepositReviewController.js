@@ -1,11 +1,18 @@
+
 const mongoose = require("mongoose");
 
 const Deposit = require("../models/DepositModel");
 const logAdminActivity = require("../utils/adminActivityLogger");
 
-/* =========================================
-   RECORD DEPOSIT ADMIN ACTIVITY
-========================================= */
+const AppError = require("../utils/AppError");
+const catchAsync = require("../utils/catchAsync");
+
+/* =====================================================
+   RECORD DEPOSIT ACTIVITY
+
+   AUDIT LOGGING IS BEST-EFFORT:
+   A LOGGING FAILURE MUST NOT CANCEL THE MAIN ACTION.
+===================================================== */
 
 const recordDepositActivity = async ({
   req,
@@ -26,240 +33,199 @@ const recordDepositActivity = async ({
 
     return true;
   } catch (error) {
-    console.error("Deposit Audit Logging Error:", error);
+    console.error("Deposit activity logging failed:", error);
     return false;
   }
 };
 
-/* =========================================
+/* =====================================================
    VALIDATE DEPOSIT ID
-========================================= */
+===================================================== */
 
 const validateDepositId = (id) => {
   return mongoose.isValidObjectId(id);
 };
 
-/* =========================================
-   MOVE DEPOSIT TO UNDER REVIEW
-========================================= */
+/* =====================================================
+   START DEPOSIT REVIEW
+===================================================== */
 
-exports.startDepositReview = async (req, res) => {
-  try {
-    const { id } = req.params;
+exports.startDepositReview = catchAsync(async (req, res) => {
+  const { id } = req.params;
 
-    if (!validateDepositId(id)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid deposit ID.",
-      });
+  if (!validateDepositId(id)) {
+    throw new AppError("Invalid deposit ID.", 400);
+  }
+
+  const existingDeposit = await Deposit.findById(id);
+
+  if (!existingDeposit) {
+    throw new AppError("Deposit request not found.", 404);
+  }
+
+  if (existingDeposit.status !== "pending") {
+    throw new AppError(
+      `This deposit cannot be reviewed because its current status is ${existingDeposit.status}.`,
+      400
+    );
+  }
+
+  if (
+    existingDeposit.paymentMethod === "crypto" &&
+    !existingDeposit.transactionHash
+  ) {
+    throw new AppError(
+      "A crypto transaction hash is required before reviewing this deposit.",
+      400
+    );
+  }
+
+  if (
+    existingDeposit.paymentMethod !== "crypto" &&
+    !existingDeposit.paymentReference
+  ) {
+    throw new AppError(
+      "A payment reference is required before reviewing this deposit.",
+      400
+    );
+  }
+
+  const deposit = await Deposit.findOneAndUpdate(
+    {
+      _id: id,
+      status: "pending",
+    },
+    {
+      $set: {
+        status: "under_review",
+        reviewedBy: req.user._id,
+        reviewedAt: new Date(),
+        adminNote: "Deposit request is under review.",
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
     }
+  )
+    .populate("investor", "firstName lastName email phone role")
+    .populate("reviewedBy", "firstName lastName email role");
 
+  if (!deposit) {
+    throw new AppError(
+      "This deposit has already been updated. Please refresh and try again.",
+      409
+    );
+  }
+
+  const auditLogged = await recordDepositActivity({
+    req,
+    deposit,
+    action: "review_deposit",
+    description: `Administrator started reviewing deposit ${deposit.reference}.`,
+    changes: {
+      status: {
+        from: "pending",
+        to: "under_review",
+      },
+    },
+  });
+
+  res.status(200).json({
+    status: "success",
+    message: "Deposit successfully moved to under review.",
+    auditLogWarning: !auditLogged,
+    data: {
+      deposit,
+    },
+  });
+});
+
+/* =====================================================
+   REJECT DEPOSIT
+===================================================== */
+
+exports.rejectDeposit = catchAsync(async (req, res) => {
+  const { id } = req.params;
+  const { failureReason } = req.body;
+
+  if (!validateDepositId(id)) {
+    throw new AppError("Invalid deposit ID.", 400);
+  }
+
+  if (
+    typeof failureReason !== "string" ||
+    !failureReason.trim()
+  ) {
+    throw new AppError(
+      "A rejection reason is required.",
+      400
+    );
+  }
+
+  if (failureReason.trim().length > 500) {
+    throw new AppError(
+      "The rejection reason cannot exceed 500 characters.",
+      400
+    );
+  }
+
+  const deposit = await Deposit.findOneAndUpdate(
+    {
+      _id: id,
+      status: {
+        $in: ["pending", "under_review"],
+      },
+    },
+    {
+      $set: {
+        status: "rejected",
+        reviewedBy: req.user._id,
+        reviewedAt: new Date(),
+        failureReason: failureReason.trim(),
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    }
+  )
+    .populate("investor", "firstName lastName email phone role")
+    .populate("reviewedBy", "firstName lastName email role");
+
+  if (!deposit) {
     const existingDeposit = await Deposit.findById(id);
 
     if (!existingDeposit) {
-      return res.status(404).json({
-        status: "fail",
-        message: "Deposit request not found.",
-      });
+      throw new AppError("Deposit request not found.", 404);
     }
 
-    if (existingDeposit.status !== "pending") {
-      return res.status(400).json({
-        status: "fail",
-        message: `This deposit cannot enter review because its current status is ${existingDeposit.status}.`,
-      });
-    }
-
-    /* =====================================
-       REQUIRE PAYMENT DETAILS
-    ===================================== */
-
-    if (existingDeposit.paymentMethod === "crypto") {
-      if (!existingDeposit.transactionHash) {
-        return res.status(400).json({
-          status: "fail",
-          message:
-            "The investor must submit a cryptocurrency transaction hash before this deposit can enter review.",
-        });
-      }
-    } else if (!existingDeposit.paymentReference) {
-      return res.status(400).json({
-        status: "fail",
-        message:
-          "The investor must submit payment details before this deposit can enter review.",
-      });
-    }
-
-    /* =====================================
-       MOVE TO UNDER REVIEW
-    ===================================== */
-
-    const deposit = await Deposit.findOneAndUpdate(
-      {
-        _id: id,
-        status: "pending",
-      },
-      {
-        $set: {
-          status: "under_review",
-          reviewedBy: req.user._id,
-          reviewedAt: new Date(),
-          adminNote: "Deposit request is under review.",
-        },
-      },
-      {
-        new: true,
-        runValidators: true,
-      },
-    )
-      .populate("investor", "firstName lastName email")
-      .populate("reviewedBy", "firstName lastName email");
-
-    if (!deposit) {
-      return res.status(409).json({
-        status: "fail",
-        message:
-          "This deposit has already been updated. Please refresh and try again.",
-      });
-    }
-
-    /* =====================================
-       RECORD ADMIN ACTIVITY
-    ===================================== */
-
-    const auditLogged = await recordDepositActivity({
-      req,
-      deposit,
-      action: "review_deposit",
-      description: `Administrator started reviewing deposit ${deposit.reference}.`,
-      changes: [
-        {
-          field: "status",
-          oldValue: "pending",
-          newValue: "under_review",
-        },
-      ],
-    });
-
-    return res.status(200).json({
-      status: "success",
-      message: "Deposit successfully moved to under review.",
-      auditLogWarning: !auditLogged,
-      data: { deposit },
-    });
-  } catch (error) {
-    console.error("Start Deposit Review Error:", error);
-
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to start deposit review.",
-    });
+    throw new AppError(
+      `This deposit cannot be rejected because its current status is ${existingDeposit.status}.`,
+      400
+    );
   }
-};
 
-/* =========================================
-   REJECT DEPOSIT
-========================================= */
-
-exports.rejectDeposit = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { failureReason } = req.body || {};
-
-    if (!validateDepositId(id)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid deposit ID.",
-      });
-    }
-
-    if (typeof failureReason !== "string" || !failureReason.trim()) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Please provide a reason for rejecting this deposit.",
-      });
-    }
-
-    if (failureReason.trim().length > 500) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Rejection reason cannot exceed 500 characters.",
-      });
-    }
-
-    const deposit = await Deposit.findOneAndUpdate(
-      {
-        _id: id,
-        status: {
-          $in: ["pending", "under_review"],
-        },
+  const auditLogged = await recordDepositActivity({
+    req,
+    deposit,
+    action: "reject_deposit",
+    description: `Administrator rejected deposit ${deposit.reference}.`,
+    changes: {
+      status: {
+        from: "pending_or_under_review",
+        to: "rejected",
       },
-      {
-        $set: {
-          status: "rejected",
-          reviewedBy: req.user._id,
-          reviewedAt: new Date(),
-          failureReason: failureReason.trim(),
-        },
-      },
-      {
-        new: true,
-        runValidators: true,
-      },
-    )
-      .populate("investor", "firstName lastName email")
-      .populate("reviewedBy", "firstName lastName email");
+      failureReason: failureReason.trim(),
+    },
+  });
 
-    if (!deposit) {
-      const existingDeposit = await Deposit.findById(id);
-
-      if (!existingDeposit) {
-        return res.status(404).json({
-          status: "fail",
-          message: "Deposit request not found.",
-        });
-      }
-
-      return res.status(400).json({
-        status: "fail",
-        message: `This deposit cannot be rejected because its current status is ${existingDeposit.status}.`,
-      });
-    }
-
-    /* =====================================
-       RECORD ADMIN ACTIVITY
-    ===================================== */
-
-    const auditLogged = await recordDepositActivity({
-      req,
+  res.status(200).json({
+    status: "success",
+    message: "Deposit request rejected successfully.",
+    auditLogWarning: !auditLogged,
+    data: {
       deposit,
-      action: "reject_deposit",
-      description: `Administrator rejected deposit ${deposit.reference}.`,
-      changes: [
-        {
-          field: "status",
-          oldValue: "pending_or_under_review",
-          newValue: "rejected",
-        },
-        {
-          field: "failureReason",
-          newValue: failureReason.trim(),
-        },
-      ],
-    });
-
-    return res.status(200).json({
-      status: "success",
-      message: "Deposit request rejected successfully.",
-      auditLogWarning: !auditLogged,
-      data: { deposit },
-    });
-  } catch (error) {
-    console.error("Reject Deposit Error:", error);
-
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to reject deposit request.",
-    });
-  }
-};
+    },
+  });
+});

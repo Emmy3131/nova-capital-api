@@ -1,3 +1,4 @@
+
 const mongoose = require("mongoose");
 
 const User = require("../models/UserModel");
@@ -5,6 +6,9 @@ const Wallet = require("../models/WalletModel");
 const WalletTransaction = require("../models/WalletTransactionModel");
 
 const logAdminActivity = require("../utils/adminActivityLogger");
+
+const AppError = require("../utils/AppError");
+const catchAsync = require("../utils/catchAsync");
 
 /* =====================================================
    COMMON HELPERS
@@ -15,6 +19,7 @@ const escapeRegex = (value) =>
 
 const getPagination = (query) => {
   const page = Math.max(parseInt(query.page, 10) || 1, 1);
+
   const limit = Math.min(
     Math.max(parseInt(query.limit, 10) || 10, 1),
     100,
@@ -40,326 +45,300 @@ const moneyString = (value) =>
    NOT JUST THE CURRENT PAGE.
 ===================================================== */
 
-exports.getAllInvestorWallets = async (req, res) => {
-  try {
-    const { search, status } = req.query;
+exports.getAllInvestorWallets = catchAsync(async (req, res) => {
+  const { search, status } = req.query;
 
-    const { page, limit, skip } = getPagination(req.query);
+  const { page, limit, skip } = getPagination(req.query);
 
-    const allowedStatuses = ["active", "frozen"];
+  const allowedStatuses = ["active", "frozen"];
 
-    if (status && !allowedStatuses.includes(status)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid wallet status.",
-      });
-    }
+  if (status && !allowedStatuses.includes(status)) {
+    throw new AppError("Invalid wallet status.", 400);
+  }
 
-    const walletFilter = {};
+  const walletFilter = {};
 
-    if (status) {
-      walletFilter.status = status;
-    }
+  if (status) {
+    walletFilter.status = status;
+  }
 
-    // Search investor records first.
-    if (search && search.trim()) {
-      const searchValue = search.trim().slice(0, 100);
-      const searchRegex = new RegExp(
-        escapeRegex(searchValue),
-        "i",
-      );
+  // Search investor records first.
+  if (search && search.trim()) {
+    const searchValue = search.trim().slice(0, 100);
 
-      const matchingInvestors = await User.find({
-        role: "investor",
-        $or: [
-          { firstName: searchRegex },
-          { lastName: searchRegex },
-          { email: searchRegex },
-          { phone: searchRegex },
-        ],
+    const searchRegex = new RegExp(
+      escapeRegex(searchValue),
+      "i",
+    );
+
+    const matchingInvestors = await User.find({
+      role: "investor",
+      $or: [
+        { firstName: searchRegex },
+        { lastName: searchRegex },
+        { email: searchRegex },
+        { phone: searchRegex },
+      ],
+    })
+      .select("_id")
+      .lean();
+
+    const investorIds = matchingInvestors.map(
+      (investor) => investor._id,
+    );
+
+    walletFilter.investor = {
+      $in: investorIds,
+    };
+  } else {
+    // Only return wallets belonging to investors.
+    const investors = await User.find({
+      role: "investor",
+    })
+      .select("_id")
+      .lean();
+
+    walletFilter.investor = {
+      $in: investors.map((investor) => investor._id),
+    };
+  }
+
+  const [
+    wallets,
+    totalWallets,
+    summaryResult,
+  ] = await Promise.all([
+    Wallet.find(walletFilter)
+      .populate({
+        path: "investor",
+        select: "firstName lastName email phone status",
       })
-        .select("_id")
-        .lean();
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
 
-      const investorIds = matchingInvestors.map(
-        (investor) => investor._id,
-      );
+    Wallet.countDocuments(walletFilter),
 
-      walletFilter.investor = {
-        $in: investorIds,
-      };
-    } else {
-      // Only return wallets belonging to investors.
-      const investors = await User.find({
-        role: "investor",
-      })
-        .select("_id")
-        .lean();
+    // Overall summary: deliberately independent of filters
+    // and pagination.
+    Wallet.aggregate([
+      {
+        $group: {
+          _id: null,
 
-      walletFilter.investor = {
-        $in: investors.map((investor) => investor._id),
-      };
-    }
+          totalWallets: {
+            $sum: 1,
+          },
 
-    const [
-      wallets,
-      totalWallets,
-      summaryResult,
-    ] = await Promise.all([
-      Wallet.find(walletFilter)
-        .populate({
-          path: "investor",
-          select: "firstName lastName email phone status",
-        })
-        .sort({ createdAt: -1, _id: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
+          totalBalance: {
+            $sum: "$balance",
+          },
 
-      Wallet.countDocuments(walletFilter),
-
-      // Overall summary: deliberately independent of filters
-      // and pagination.
-      Wallet.aggregate([
-        {
-          $group: {
-            _id: null,
-
-            totalWallets: {
-              $sum: 1,
+          totalReservedBalance: {
+            $sum: {
+              $ifNull: ["$reservedBalance", 0],
             },
+          },
 
-            totalBalance: {
-              $sum: "$balance",
+          totalAvailableBalance: {
+            $sum: {
+              $subtract: [
+                "$balance",
+                {
+                  $ifNull: ["$reservedBalance", 0],
+                },
+              ],
             },
+          },
 
-            totalReservedBalance: {
-              $sum: {
-                $ifNull: ["$reservedBalance", 0],
-              },
+          activeWallets: {
+            $sum: {
+              $cond: [
+                { $eq: ["$status", "active"] },
+                1,
+                0,
+              ],
             },
+          },
 
-            totalAvailableBalance: {
-              $sum: {
-                $subtract: [
-                  "$balance",
-                  {
-                    $ifNull: ["$reservedBalance", 0],
-                  },
-                ],
-              },
-            },
-
-            activeWallets: {
-              $sum: {
-                $cond: [
-                  { $eq: ["$status", "active"] },
-                  1,
-                  0,
-                ],
-              },
-            },
-
-            frozenWallets: {
-              $sum: {
-                $cond: [
-                  { $eq: ["$status", "frozen"] },
-                  1,
-                  0,
-                ],
-              },
+          frozenWallets: {
+            $sum: {
+              $cond: [
+                { $eq: ["$status", "frozen"] },
+                1,
+                0,
+              ],
             },
           },
         },
-      ]),
-    ]);
-
-    const summary = summaryResult[0] || {
-      totalWallets: 0,
-      totalBalance: "0.00",
-      totalReservedBalance: "0.00",
-      totalAvailableBalance: "0.00",
-      activeWallets: 0,
-      frozenWallets: 0,
-    };
-
-    const formattedWallets = wallets
-      .filter((wallet) => wallet.investor)
-      .map((wallet) => {
-        const balance = moneyString(wallet.balance);
-        const reservedBalance = moneyString(
-          wallet.reservedBalance,
-        );
-
-        const balanceCents = Math.round(
-          Number(balance) * 100,
-        );
-
-        const reservedCents = Math.round(
-          Number(reservedBalance) * 100,
-        );
-
-        return {
-          id: wallet._id,
-          investor: {
-            id: wallet.investor._id,
-            firstName: wallet.investor.firstName,
-            lastName: wallet.investor.lastName,
-            name: `${wallet.investor.firstName} ${wallet.investor.lastName}`,
-            email: wallet.investor.email,
-            phone: wallet.investor.phone,
-            status: wallet.investor.status,
-          },
-          currency: wallet.currency,
-          balance,
-          reservedBalance,
-          availableBalance: (
-            (balanceCents - reservedCents) / 100
-          ).toFixed(2),
-          status: wallet.status,
-          createdAt: wallet.createdAt,
-          updatedAt: wallet.updatedAt,
-        };
-      });
-
-    const totalPages = Math.ceil(totalWallets / limit);
-
-    return res.status(200).json({
-      status: "success",
-      results: formattedWallets.length,
-
-      pagination: {
-        currentPage: page,
-        perPage: limit,
-        totalWallets,
-        totalPages,
-        hasNextPage: page < totalPages,
-        hasPreviousPage: page > 1,
       },
+    ]),
+  ]);
 
-      summary: {
-        totalWallets: summary.totalWallets,
-        totalBalance: moneyString(summary.totalBalance),
-        totalReservedBalance: moneyString(
-          summary.totalReservedBalance,
-        ),
-        totalAvailableBalance: moneyString(
-          summary.totalAvailableBalance,
-        ),
-        activeWallets: summary.activeWallets,
-        frozenWallets: summary.frozenWallets,
-      },
+  const summary = summaryResult[0] || {
+    totalWallets: 0,
+    totalBalance: "0.00",
+    totalReservedBalance: "0.00",
+    totalAvailableBalance: "0.00",
+    activeWallets: 0,
+    frozenWallets: 0,
+  };
 
-      filters: {
-        search: search || null,
-        status: status || null,
-      },
+  const formattedWallets = wallets
+    .filter((wallet) => wallet.investor)
+    .map((wallet) => {
+      const balance = moneyString(wallet.balance);
 
-      data: {
-        wallets: formattedWallets,
-      },
+      const reservedBalance = moneyString(
+        wallet.reservedBalance,
+      );
+
+      const balanceCents = Math.round(
+        Number(balance) * 100,
+      );
+
+      const reservedCents = Math.round(
+        Number(reservedBalance) * 100,
+      );
+
+      return {
+        id: wallet._id,
+        investor: {
+          id: wallet.investor._id,
+          firstName: wallet.investor.firstName,
+          lastName: wallet.investor.lastName,
+          name: `${wallet.investor.firstName} ${wallet.investor.lastName}`,
+          email: wallet.investor.email,
+          phone: wallet.investor.phone,
+          status: wallet.investor.status,
+        },
+        currency: wallet.currency,
+        balance,
+        reservedBalance,
+        availableBalance: (
+          (balanceCents - reservedCents) / 100
+        ).toFixed(2),
+        status: wallet.status,
+        createdAt: wallet.createdAt,
+        updatedAt: wallet.updatedAt,
+      };
     });
-  } catch (error) {
-    console.error("Get all investor wallets error:", error);
 
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to retrieve investor wallets.",
-    });
-  }
-};
+  const totalPages = Math.ceil(totalWallets / limit);
+
+  return res.status(200).json({
+    status: "success",
+    results: formattedWallets.length,
+
+    pagination: {
+      currentPage: page,
+      perPage: limit,
+      totalWallets,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPreviousPage: page > 1,
+    },
+
+    summary: {
+      totalWallets: summary.totalWallets,
+      totalBalance: moneyString(summary.totalBalance),
+      totalReservedBalance: moneyString(
+        summary.totalReservedBalance,
+      ),
+      totalAvailableBalance: moneyString(
+        summary.totalAvailableBalance,
+      ),
+      activeWallets: summary.activeWallets,
+      frozenWallets: summary.frozenWallets,
+    },
+
+    filters: {
+      search: search || null,
+      status: status || null,
+    },
+
+    data: {
+      wallets: formattedWallets,
+    },
+  });
+});
 
 /* =====================================================
    GET AN INVESTOR'S WALLET
    ADMIN ONLY
 ===================================================== */
 
-exports.getInvestorWallet = async (req, res) => {
-  try {
-    const { investorId } = req.params;
+exports.getInvestorWallet = catchAsync(async (req, res) => {
+  const { investorId } = req.params;
 
-    if (!mongoose.Types.ObjectId.isValid(investorId)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid investor ID.",
-      });
-    }
-
-    const investor = await User.findOne({
-      _id: investorId,
-      role: "investor",
-    }).select("firstName lastName email phone status");
-
-    if (!investor) {
-      return res.status(404).json({
-        status: "fail",
-        message: "Investor not found.",
-      });
-    }
-
-    const wallet = await Wallet.findOne({
-      investor: investor._id,
-    });
-
-    if (!wallet) {
-      return res.status(404).json({
-        status: "fail",
-        message: "This investor does not have a wallet.",
-      });
-    }
-
-    const balance = moneyString(wallet.balance);
-    const reservedBalance = moneyString(
-      wallet.reservedBalance,
-    );
-
-    const availableCents =
-      Math.round(Number(balance) * 100) -
-      Math.round(Number(reservedBalance) * 100);
-
-    return res.status(200).json({
-      status: "success",
-      data: {
-        investor,
-        wallet: {
-          id: wallet._id,
-          currency: wallet.currency,
-          balance,
-          reservedBalance,
-          availableBalance: (
-            availableCents / 100
-          ).toFixed(2),
-          status: wallet.status,
-          createdAt: wallet.createdAt,
-          updatedAt: wallet.updatedAt,
-        },
-      },
-    });
-  } catch (error) {
-    console.error("Get investor wallet error:", error);
-
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to retrieve investor wallet.",
-    });
+  if (!mongoose.Types.ObjectId.isValid(investorId)) {
+    throw new AppError("Invalid investor ID.", 400);
   }
-};
+
+  const investor = await User.findOne({
+    _id: investorId,
+    role: "investor",
+  }).select("firstName lastName email phone status");
+
+  if (!investor) {
+    throw new AppError("Investor not found.", 404);
+  }
+
+  const wallet = await Wallet.findOne({
+    investor: investor._id,
+  });
+
+  if (!wallet) {
+    throw new AppError(
+      "This investor does not have a wallet.",
+      404,
+    );
+  }
+
+  const balance = moneyString(wallet.balance);
+
+  const reservedBalance = moneyString(
+    wallet.reservedBalance,
+  );
+
+  const availableCents =
+    Math.round(Number(balance) * 100) -
+    Math.round(Number(reservedBalance) * 100);
+
+  return res.status(200).json({
+    status: "success",
+    data: {
+      investor,
+      wallet: {
+        id: wallet._id,
+        currency: wallet.currency,
+        balance,
+        reservedBalance,
+        availableBalance: (
+          availableCents / 100
+        ).toFixed(2),
+        status: wallet.status,
+        createdAt: wallet.createdAt,
+        updatedAt: wallet.updatedAt,
+      },
+    },
+  });
+});
 
 /* =====================================================
    GET AN INVESTOR'S WALLET TRANSACTIONS
    ADMIN ONLY
 ===================================================== */
 
-exports.getInvestorWalletTransactions = async (req, res) => {
-  try {
+exports.getInvestorWalletTransactions = catchAsync(
+  async (req, res) => {
     const { investorId } = req.params;
+
     const { type, status, direction } = req.query;
 
     if (!mongoose.Types.ObjectId.isValid(investorId)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid investor ID.",
-      });
+      throw new AppError("Invalid investor ID.", 400);
     }
 
     const investor = await User.findOne({
@@ -368,10 +347,7 @@ exports.getInvestorWalletTransactions = async (req, res) => {
     }).select("_id firstName lastName email");
 
     if (!investor) {
-      return res.status(404).json({
-        status: "fail",
-        message: "Investor not found.",
-      });
+      throw new AppError("Investor not found.", 404);
     }
 
     const allowedTypes = [
@@ -395,24 +371,18 @@ exports.getInvestorWalletTransactions = async (req, res) => {
     const allowedDirections = ["credit", "debit"];
 
     if (type && !allowedTypes.includes(type)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid transaction type.",
-      });
+      throw new AppError("Invalid transaction type.", 400);
     }
 
     if (status && !allowedStatuses.includes(status)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid transaction status.",
-      });
+      throw new AppError("Invalid transaction status.", 400);
     }
 
     if (direction && !allowedDirections.includes(direction)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid transaction direction.",
-      });
+      throw new AppError(
+        "Invalid transaction direction.",
+        400,
+      );
     }
 
     const { page, limit, skip } = getPagination(req.query);
@@ -422,10 +392,10 @@ exports.getInvestorWalletTransactions = async (req, res) => {
     }).select("_id currency balance reservedBalance status");
 
     if (!wallet) {
-      return res.status(404).json({
-        status: "fail",
-        message: "Investor wallet not found.",
-      });
+      throw new AppError(
+        "Investor wallet not found.",
+        404,
+      );
     }
 
     const filter = {
@@ -451,9 +421,12 @@ exports.getInvestorWalletTransactions = async (req, res) => {
       WalletTransaction.countDocuments(filter),
     ]);
 
-    const totalPages = Math.ceil(totalTransactions / limit);
+    const totalPages = Math.ceil(
+      totalTransactions / limit,
+    );
 
     const balance = moneyString(wallet.balance);
+
     const reservedBalance = moneyString(
       wallet.reservedBalance,
     );
@@ -496,26 +469,16 @@ exports.getInvestorWalletTransactions = async (req, res) => {
         transactions,
       },
     });
-  } catch (error) {
-    console.error(
-      "Get investor wallet transactions error:",
-      error,
-    );
-
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to retrieve investor wallet transactions.",
-    });
-  }
-};
+  },
+);
 
 /* =====================================================
    GET ALL INVESTOR WALLET TRANSACTIONS
    ADMIN ONLY
 ===================================================== */
 
-exports.getAllWalletTransactions = async (req, res) => {
-  try {
+exports.getAllWalletTransactions = catchAsync(
+  async (req, res) => {
     const {
       type,
       status,
@@ -546,24 +509,18 @@ exports.getAllWalletTransactions = async (req, res) => {
     const allowedDirections = ["credit", "debit"];
 
     if (type && !allowedTypes.includes(type)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid transaction type.",
-      });
+      throw new AppError("Invalid transaction type.", 400);
     }
 
     if (status && !allowedStatuses.includes(status)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid transaction status.",
-      });
+      throw new AppError("Invalid transaction status.", 400);
     }
 
     if (direction && !allowedDirections.includes(direction)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid transaction direction.",
-      });
+      throw new AppError(
+        "Invalid transaction direction.",
+        400,
+      );
     }
 
     const { page, limit, skip } = getPagination(req.query);
@@ -574,6 +531,10 @@ exports.getAllWalletTransactions = async (req, res) => {
     if (status) filter.status = status;
     if (direction) filter.direction = direction;
 
+    /* =====================================================
+       DATE FILTERS
+    ===================================================== */
+
     if (startDate || endDate) {
       const createdAt = {};
 
@@ -581,13 +542,11 @@ exports.getAllWalletTransactions = async (req, res) => {
         const start = new Date(startDate);
 
         if (Number.isNaN(start.getTime())) {
-          return res.status(400).json({
-            status: "fail",
-            message: "Invalid start date.",
-          });
+          throw new AppError("Invalid start date.", 400);
         }
 
         start.setHours(0, 0, 0, 0);
+
         createdAt.$gte = start;
       }
 
@@ -595,21 +554,24 @@ exports.getAllWalletTransactions = async (req, res) => {
         const end = new Date(endDate);
 
         if (Number.isNaN(end.getTime())) {
-          return res.status(400).json({
-            status: "fail",
-            message: "Invalid end date.",
-          });
+          throw new AppError("Invalid end date.", 400);
         }
 
         end.setHours(23, 59, 59, 999);
+
         createdAt.$lte = end;
       }
 
       filter.createdAt = createdAt;
     }
 
+    /* =====================================================
+       SEARCH FILTER
+    ===================================================== */
+
     if (search && search.trim()) {
       const searchValue = search.trim().slice(0, 100);
+
       const searchRegex = new RegExp(
         escapeRegex(searchValue),
         "i",
@@ -635,6 +597,10 @@ exports.getAllWalletTransactions = async (req, res) => {
         { investor: { $in: investorIds } },
       ];
     }
+
+    /* =====================================================
+       FETCH TRANSACTIONS AND SUMMARY
+    ===================================================== */
 
     const [
       transactions,
@@ -704,7 +670,9 @@ exports.getAllWalletTransactions = async (req, res) => {
       investmentTransactions: 0,
     };
 
-    const totalPages = Math.ceil(totalTransactions / limit);
+    const totalPages = Math.ceil(
+      totalTransactions / limit,
+    );
 
     return res.status(200).json({
       status: "success",
@@ -723,7 +691,8 @@ exports.getAllWalletTransactions = async (req, res) => {
         totalTransactions: summary.totalTransactions,
         deposits: summary.deposits,
         withdrawals: summary.withdrawals,
-        investmentTransactions: summary.investmentTransactions,
+        investmentTransactions:
+          summary.investmentTransactions,
       },
 
       filters: {
@@ -739,15 +708,8 @@ exports.getAllWalletTransactions = async (req, res) => {
         transactions,
       },
     });
-  } catch (error) {
-    console.error("Get all wallet transactions error:", error);
-
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to retrieve all wallet transactions.",
-    });
-  }
-};
+  },
+);
 
 /* =====================================================
    SHARED WALLET STATUS UPDATE
@@ -757,7 +719,6 @@ exports.getAllWalletTransactions = async (req, res) => {
 
 const updateInvestorWalletStatus = async ({
   req,
-  res,
   investorId,
   currentStatus,
   newStatus,
@@ -767,10 +728,7 @@ const updateInvestorWalletStatus = async ({
   successMessage,
 }) => {
   if (!mongoose.Types.ObjectId.isValid(investorId)) {
-    return res.status(400).json({
-      status: "fail",
-      message: "Invalid investor ID.",
-    });
+    throw new AppError("Invalid investor ID.", 400);
   }
 
   const investor = await User.findOne({
@@ -779,10 +737,7 @@ const updateInvestorWalletStatus = async ({
   }).select("_id firstName lastName email");
 
   if (!investor) {
-    return res.status(404).json({
-      status: "fail",
-      message: "Investor not found.",
-    });
+    throw new AppError("Investor not found.", 404);
   }
 
   const session = await mongoose.startSession();
@@ -814,14 +769,13 @@ const updateInvestorWalletStatus = async ({
         }).session(session);
 
         if (!existingWallet) {
-          const error = new Error("Investor wallet not found.");
-          error.statusCode = 404;
-          throw error;
+          throw new AppError(
+            "Investor wallet not found.",
+            404,
+          );
         }
 
-        const error = new Error(alreadyMessage);
-        error.statusCode = 409;
-        throw error;
+        throw new AppError(alreadyMessage, 409);
       }
 
       await logAdminActivity({
@@ -845,6 +799,7 @@ const updateInvestorWalletStatus = async ({
     });
 
     const balance = moneyString(updatedWallet.balance);
+
     const reservedBalance = moneyString(
       updatedWallet.reservedBalance,
     );
@@ -853,7 +808,7 @@ const updateInvestorWalletStatus = async ({
       Math.round(Number(balance) * 100) -
       Math.round(Number(reservedBalance) * 100);
 
-    return res.status(200).json({
+    return {
       status: "success",
       message: successMessage,
       data: {
@@ -869,22 +824,7 @@ const updateInvestorWalletStatus = async ({
           status: updatedWallet.status,
         },
       },
-    });
-  } catch (error) {
-    console.error(`${action} error:`, error);
-
-    if (error.statusCode) {
-      return res.status(error.statusCode).json({
-        status: "fail",
-        message: error.message,
-      });
-    }
-
-    return res.status(500).json({
-      status: "error",
-      message:
-        "Unable to update wallet status. No partial wallet update was committed.",
-    });
+    };
   } finally {
     await session.endSession();
   }
@@ -895,11 +835,10 @@ const updateInvestorWalletStatus = async ({
    ADMIN ONLY
 ===================================================== */
 
-exports.freezeInvestorWallet = async (req, res) => {
-  try {
-    return await updateInvestorWalletStatus({
+exports.freezeInvestorWallet = catchAsync(
+  async (req, res) => {
+    const result = await updateInvestorWalletStatus({
       req,
-      res,
       investorId: req.params.investorId,
       currentStatus: "active",
       newStatus: "frozen",
@@ -908,26 +847,20 @@ exports.freezeInvestorWallet = async (req, res) => {
       alreadyMessage: "Investor wallet is already frozen.",
       successMessage: "Investor wallet frozen successfully.",
     });
-  } catch (error) {
-    console.error("Freeze investor wallet error:", error);
 
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to freeze investor wallet.",
-    });
-  }
-};
+    return res.status(200).json(result);
+  },
+);
 
 /* =====================================================
    UNFREEZE INVESTOR WALLET
    ADMIN ONLY
 ===================================================== */
 
-exports.unfreezeInvestorWallet = async (req, res) => {
-  try {
-    return await updateInvestorWalletStatus({
+exports.unfreezeInvestorWallet = catchAsync(
+  async (req, res) => {
+    const result = await updateInvestorWalletStatus({
       req,
-      res,
       investorId: req.params.investorId,
       currentStatus: "frozen",
       newStatus: "active",
@@ -936,12 +869,7 @@ exports.unfreezeInvestorWallet = async (req, res) => {
       alreadyMessage: "Investor wallet is already active.",
       successMessage: "Investor wallet unfrozen successfully.",
     });
-  } catch (error) {
-    console.error("Unfreeze investor wallet error:", error);
 
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to unfreeze investor wallet.",
-    });
-  }
-};
+    return res.status(200).json(result);
+  },
+);

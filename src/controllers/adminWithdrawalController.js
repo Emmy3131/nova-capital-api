@@ -1,9 +1,28 @@
+
 const mongoose = require("mongoose");
 
 const Withdrawal = require("../models/WithdrawalModel");
 const User = require("../models/UserModel");
 const AdminActivityLog = require("../models/AdminActivityLogsModels");
 const Wallet = require("../models/WalletModel");
+
+const AppError = require("../utils/AppError");
+const catchAsync = require("../utils/catchAsync");
+
+/* =====================================================
+   CONSTANTS
+===================================================== */
+
+const ALLOWED_STATUSES = [
+  "pending",
+  "under_review",
+  "approved",
+  "processing",
+  "successful",
+  "rejected",
+  "cancelled",
+  "failed",
+];
 
 /* =====================================================
    MASK BANK ACCOUNT NUMBER
@@ -40,7 +59,6 @@ const formatAdminWithdrawal = (withdrawal) => {
   return data;
 };
 
-
 /* =====================================================
    FORMAT DECIMAL128 MONEY
    AVOID JAVASCRIPT FLOATING-POINT CONVERSION
@@ -67,84 +85,73 @@ const formatDecimalMoney = (value) => {
    SEARCH, FILTER AND PAGINATION
 ===================================================== */
 
-exports.getAllWithdrawals = async (req, res) => {
-  try {
-    const {
-      status,
-      search = "",
-      page = 1,
-      limit = 10,
-    } = req.query;
+exports.getAllWithdrawals = catchAsync(async (req, res) => {
+  const {
+    status,
+    search = "",
+    page = 1,
+    limit = 10,
+  } = req.query;
 
-    const currentPage = Math.max(
-      parseInt(page, 10) || 1,
-      1,
+  const currentPage = Math.max(
+    parseInt(page, 10) || 1,
+    1,
+  );
+
+  const perPage = Math.min(
+    Math.max(parseInt(limit, 10) || 10, 1),
+    100,
+  );
+
+  const filter = {};
+
+  if (status) {
+    if (!ALLOWED_STATUSES.includes(status)) {
+      throw new AppError(
+        "Invalid withdrawal status filter.",
+        400,
+      );
+    }
+
+    filter.status = status;
+  }
+
+  const searchTerm =
+    typeof search === "string" ? search.trim() : "";
+
+  if (searchTerm) {
+    const escapedSearch = searchTerm.replace(
+      /[.*+?^${}()|[\]\\]/g,
+      "\\$&",
     );
 
-    const perPage = Math.min(
-      Math.max(parseInt(limit, 10) || 10, 1),
-      100,
+    const searchRegex = new RegExp(escapedSearch, "i");
+
+    // Search investor names and email addresses.
+    const matchingInvestors = await User.find({
+      role: "investor",
+      $or: [
+        { firstName: searchRegex },
+        { lastName: searchRegex },
+        { email: searchRegex },
+      ],
+    }).select("_id");
+
+    const investorIds = matchingInvestors.map(
+      (investor) => investor._id,
     );
 
-    const filter = {};
-
-    const allowedStatuses = [
-      "pending",
-      "under_review",
-      "approved",
-      "processing",
-      "successful",
-      "rejected",
-      "cancelled",
-      "failed",
+    // Search by withdrawal reference or investor.
+    filter.$or = [
+      { reference: searchRegex },
+      { investor: { $in: investorIds } },
     ];
+  }
 
-    if (status) {
-      if (!allowedStatuses.includes(status)) {
-        return res.status(400).json({
-          status: "fail",
-          message: "Invalid withdrawal status filter.",
-        });
-      }
+  const skip = (currentPage - 1) * perPage;
 
-      filter.status = status;
-    }
-
-    const searchTerm =
-      typeof search === "string" ? search.trim() : "";
-
-    if (searchTerm) {
-      const escapedSearch = searchTerm.replace(
-        /[.*+?^${}()|[\]\\]/g,
-        "\\$&",
-      );
-
-      const searchRegex = new RegExp(escapedSearch, "i");
-
-      // Search investor names and email addresses.
-      const matchingInvestors = await User.find({
-        role: "investor",
-        $or: [
-          { firstName: searchRegex },
-          { lastName: searchRegex },
-          { email: searchRegex },
-        ],
-      }).select("_id");
-
-      const investorIds = matchingInvestors.map(
-        (investor) => investor._id,
-      );
-
-      // Search by withdrawal reference or investor.
-      filter.$or = [
-        { reference: searchRegex },
-        { investor: { $in: investorIds } },
-      ];
-    }
-
-    const skip = (currentPage - 1) * perPage;
-
-    const [withdrawals, totalWithdrawals] = await Promise.all([
+  const [withdrawals, totalWithdrawals] =
+    await Promise.all([
       Withdrawal.find(filter)
         .populate(
           "investor",
@@ -170,108 +177,83 @@ exports.getAllWithdrawals = async (req, res) => {
       Withdrawal.countDocuments(filter),
     ]);
 
-    const totalPages = Math.ceil(
-      totalWithdrawals / perPage,
-    );
+  const totalPages = Math.ceil(
+    totalWithdrawals / perPage,
+  );
 
-    return res.status(200).json({
-      status: "success",
-      results: withdrawals.length,
-      pagination: {
-        currentPage,
-        perPage,
-        totalWithdrawals,
-        totalPages,
-        hasNextPage: currentPage < totalPages,
-        hasPreviousPage: currentPage > 1,
-      },
-      data: {
-        withdrawals: withdrawals.map(formatAdminWithdrawal),
-      },
-    });
-  } catch (error) {
-    console.error("Get all withdrawals error:", error);
-
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to retrieve withdrawal requests.",
-    });
-  }
-};
+  return res.status(200).json({
+    status: "success",
+    results: withdrawals.length,
+    pagination: {
+      currentPage,
+      perPage,
+      totalWithdrawals,
+      totalPages,
+      hasNextPage: currentPage < totalPages,
+      hasPreviousPage: currentPage > 1,
+    },
+    data: {
+      withdrawals: withdrawals.map(formatAdminWithdrawal),
+    },
+  });
+});
 
 /* =====================================================
    GET SINGLE WITHDRAWAL REQUEST
 ===================================================== */
 
-exports.getWithdrawal = async (req, res) => {
-  try {
-    const { id } = req.params;
+exports.getWithdrawal = catchAsync(async (req, res) => {
+  const { id } = req.params;
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid withdrawal ID.",
-      });
-    }
-
-    const withdrawal = await Withdrawal.findById(id)
-      .populate(
-        "investor",
-        "firstName lastName email phone role",
-      )
-      .populate(
-        "wallet",
-        "currency balance reservedBalance status",
-      )
-      .populate(
-        "reviewedBy",
-        "firstName lastName email role",
-      )
-      .populate(
-        "processedBy",
-        "firstName lastName email role",
-      )
-      .lean();
-
-    if (!withdrawal) {
-      return res.status(404).json({
-        status: "fail",
-        message: "Withdrawal request not found.",
-      });
-    }
-
-    return res.status(200).json({
-      status: "success",
-      data: {
-        withdrawal: formatAdminWithdrawal(withdrawal),
-      },
-    });
-  } catch (error) {
-    console.error("Get withdrawal error:", error);
-
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to retrieve withdrawal request.",
-    });
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw new AppError("Invalid withdrawal ID.", 400);
   }
-};
 
+  const withdrawal = await Withdrawal.findById(id)
+    .populate(
+      "investor",
+      "firstName lastName email phone role",
+    )
+    .populate(
+      "wallet",
+      "currency balance reservedBalance status",
+    )
+    .populate(
+      "reviewedBy",
+      "firstName lastName email role",
+    )
+    .populate(
+      "processedBy",
+      "firstName lastName email role",
+    )
+    .lean();
 
+  if (!withdrawal) {
+    throw new AppError(
+      "Withdrawal request not found.",
+      404,
+    );
+  }
+
+  return res.status(200).json({
+    status: "success",
+    data: {
+      withdrawal: formatAdminWithdrawal(withdrawal),
+    },
+  });
+});
 
 /* =====================================================
    GET WITHDRAWAL ACTIVITY HISTORY
    ADMIN AUDIT TRAIL
 ===================================================== */
 
-exports.getWithdrawalHistory = async (req, res) => {
-  try {
+exports.getWithdrawalHistory = catchAsync(
+  async (req, res) => {
     const { id } = req.params;
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        status: "error",
-        message: "Invalid withdrawal ID.",
-      });
+      throw new AppError("Invalid withdrawal ID.", 400);
     }
 
     // Confirm that the withdrawal exists.
@@ -281,10 +263,10 @@ exports.getWithdrawalHistory = async (req, res) => {
       .lean();
 
     if (!withdrawal) {
-      return res.status(404).json({
-        status: "error",
-        message: "Withdrawal request not found.",
-      });
+      throw new AppError(
+        "Withdrawal request not found.",
+        404,
+      );
     }
 
     const currentPage = Math.max(
@@ -305,16 +287,20 @@ exports.getWithdrawalHistory = async (req, res) => {
       resourceId: withdrawal._id,
     };
 
-    const [activities, totalActivities] = await Promise.all([
-      AdminActivityLog.find(filter)
-        .populate("admin", "firstName lastName email role")
-        .sort({ createdAt: -1, _id: -1 })
-        .skip(skip)
-        .limit(perPage)
-        .lean(),
+    const [activities, totalActivities] =
+      await Promise.all([
+        AdminActivityLog.find(filter)
+          .populate(
+            "admin",
+            "firstName lastName email role",
+          )
+          .sort({ createdAt: -1, _id: -1 })
+          .skip(skip)
+          .limit(perPage)
+          .lean(),
 
-      AdminActivityLog.countDocuments(filter),
-    ]);
+        AdminActivityLog.countDocuments(filter),
+      ]);
 
     const totalPages = Math.ceil(
       totalActivities / perPage,
@@ -336,25 +322,16 @@ exports.getWithdrawalHistory = async (req, res) => {
         history: activities,
       },
     });
-  } catch (error) {
-    console.error("Get withdrawal history error:", error);
-
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to retrieve withdrawal activity history.",
-    });
-  }
-};
-
-
+  },
+);
 
 /* =====================================================
    GET ADMIN WITHDRAWAL STATISTICS
    USD WITHDRAWAL OVERVIEW
 ===================================================== */
 
-exports.getWithdrawalStatistics = async (req, res) => {
-  try {
+exports.getWithdrawalStatistics = catchAsync(
+  async (req, res) => {
     const [
       withdrawalStatistics,
       walletStatistics,
@@ -420,32 +397,21 @@ exports.getWithdrawalStatistics = async (req, res) => {
       ]),
     ]);
 
-    const statuses = [
-      "pending",
-      "under_review",
-      "approved",
-      "processing",
-      "successful",
-      "rejected",
-      "cancelled",
-      "failed",
-    ];
+    // Initialize every status so missing statuses return zero.
+    const statusStatistics = {};
+
+    for (const status of ALLOWED_STATUSES) {
+      statusStatistics[status] = {
+        count: 0,
+        amount: "0.00",
+      };
+    }
 
     const statusBreakdown =
       withdrawalStatistics[0]?.statusBreakdown || [];
 
     const overall =
       withdrawalStatistics[0]?.overall?.[0] || {};
-
-    // Initialize every status so missing statuses return zero.
-    const statusStatistics = {};
-
-    for (const status of statuses) {
-      statusStatistics[status] = {
-        count: 0,
-        amount: "0.00",
-      };
-    }
 
     // Fill in actual aggregation results.
     for (const item of statusBreakdown) {
@@ -482,12 +448,5 @@ exports.getWithdrawalStatistics = async (req, res) => {
         statusStatistics,
       },
     });
-  } catch (error) {
-    console.error("Get Withdrawal Statistics Error:", error);
-
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to retrieve withdrawal statistics.",
-    });
-  }
-};
+  },
+);

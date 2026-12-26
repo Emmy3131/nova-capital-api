@@ -6,6 +6,37 @@ const WalletTransaction = require("../models/WalletTransactionModel");
 
 const logAdminActivity = require("../utils/adminActivityLogger");
 
+const AppError = require("../utils/AppError");
+const catchAsync = require("../utils/catchAsync");
+
+
+
+/* =====================================================
+   CENTRALIZED ERROR HANDLING
+===================================================== */
+
+const normalizeWithdrawalError = (error) => {
+  if (error instanceof AppError) {
+    return error;
+  }
+
+  if (error.code === "WITHDRAWAL_NOT_FOUND") {
+    return new AppError("Withdrawal request not found.", 404);
+  }
+
+  if (error.code === "INVALID_WITHDRAWAL_STATUS") {
+    return new AppError(error.message, 409);
+  }
+
+  if (error.statusCode) {
+    return new AppError(error.message, error.statusCode);
+  }
+
+  // Let the global middleware handle Mongoose and
+  // unexpected errors, including duplicate-key errors.
+  return error;
+};
+
 /* =====================================================
    MONEY HELPERS
    USE INTEGER CENTS
@@ -15,7 +46,7 @@ const parseCents = (value) => {
   const amount = String(value);
 
   if (!/^\d+(\.\d{1,2})?$/.test(amount)) {
-    throw new Error("Invalid monetary amount.");
+    throw new AppError("Invalid monetary amount.", 400);
   }
 
   const [whole, fraction = ""] = amount.split(".");
@@ -46,7 +77,7 @@ const maskAccountNumber = (accountNumber) => {
    START WITHDRAWAL REVIEW
 ===================================================== */
 
-exports.startWithdrawalReview = async (req, res) => {
+exports.startWithdrawalReview = catchAsync(async (req, res) => {
   const { id } = req.params;
 
   if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -123,10 +154,7 @@ exports.startWithdrawalReview = async (req, res) => {
       .populate("processedBy", "firstName lastName email");
 
     if (!updatedWithdrawal) {
-      return res.status(404).json({
-        status: "error",
-        message: "Withdrawal request not found.",
-      });
+      throw new AppError("Invalid withdrawal ID.", 400);
     }
 
     updatedWithdrawal.bankDetails.accountNumber = maskAccountNumber(
@@ -140,62 +168,36 @@ exports.startWithdrawalReview = async (req, res) => {
         withdrawal: updatedWithdrawal,
       },
     });
-  } catch (error) {
-    if (error.code === "WITHDRAWAL_NOT_FOUND") {
-      return res.status(404).json({
-        status: "error",
-        message: error.message,
-      });
-    }
-
-    if (error.code === "INVALID_WITHDRAWAL_STATUS") {
-      return res.status(409).json({
-        status: "error",
-        message: error.message,
-      });
-    }
-
-    console.error("Start Withdrawal Review Error:", error);
-
-    return res.status(500).json({
-      status: "error",
-      message: "Unable to start withdrawal review.",
-    });
+    } catch (error) {
+    throw normalizeWithdrawalError(error);
   } finally {
     await session.endSession();
   }
-};
+});
 
 /* =====================================================
    REJECT WITHDRAWAL
    RELEASE RESERVED FUNDS ATOMICALLY
 ===================================================== */
 
-exports.rejectWithdrawal = async (req, res) => {
+exports.rejectWithdrawal = catchAsync(async (req, res) => {
   const { id } = req.params;
   const { failureReason } = req.body || {};
 
   if (!mongoose.Types.ObjectId.isValid(id)) {
-    return res.status(400).json({
-      status: "error",
-      message: "Invalid withdrawal ID.",
-    });
+    throw new AppError("Invalid withdrawal ID.", 400);
   }
 
   if (typeof failureReason !== "string" || !failureReason.trim()) {
-    return res.status(400).json({
-      status: "error",
-      message: "Please provide a reason for rejecting this withdrawal.",
-    });
+    throw new AppError("Please provide a reason for rejecting this withdrawal.", 400);
   }
 
-  if (failureReason.trim().length > 500) {
-    return res.status(400).json({
-      status: "error",
-      message: "Rejection reason cannot exceed 500 characters.",
-    });
-  }
-
+ if (failureReason.trim().length > 500) {
+  throw new AppError(
+    "Rejection reason cannot exceed 500 characters.",
+    400,
+  );
+}
   const session = await mongoose.startSession();
 
   let rejectionResult;
@@ -205,27 +207,21 @@ exports.rejectWithdrawal = async (req, res) => {
       const withdrawal = await Withdrawal.findById(id).session(session);
 
       if (!withdrawal) {
-        const error = new Error("Withdrawal request not found.");
-        error.statusCode = 404;
-        throw error;
+        throw new AppError("Withdrawal request not found.", 404);
       }
 
       if (!["pending", "under_review"].includes(withdrawal.status)) {
-        const error = new Error(
+        throw new AppError(
           `This withdrawal cannot be rejected because its current status is ${withdrawal.status}.`,
+          409
         );
-
-        error.statusCode = 409;
-        throw error;
       }
 
       if (withdrawal.releasedAt) {
-        const error = new Error(
+        throw new AppError(
           "Funds have already been released for this withdrawal.",
+          409
         );
-
-        error.statusCode = 409;
-        throw error;
       }
 
       const wallet = await Wallet.findOne({
@@ -435,40 +431,19 @@ exports.rejectWithdrawal = async (req, res) => {
         transaction: rejectionResult.transaction,
       },
     });
-  } catch (error) {
-    console.error("Reject Withdrawal Error:", error);
-
-    if (error.statusCode) {
-      return res.status(error.statusCode).json({
-        status: "error",
-        message: error.message,
-      });
-    }
-
-    if (error.code === 11000) {
-      return res.status(409).json({
-        status: "error",
-        message:
-          "A duplicate transaction reference was detected. Please investigate before retrying.",
-      });
-    }
-
-    return res.status(500).json({
-      status: "error",
-      message:
-        "Unable to reject withdrawal. No partial changes were committed.",
-    });
+    } catch (error) {
+    throw normalizeWithdrawalError(error);
   } finally {
     await session.endSession();
   }
-};
+});
 
 /* =====================================================
    APPROVE WITHDRAWAL
    KEEP RESERVED FUNDS UNCHANGED
 ===================================================== */
 
-exports.approveWithdrawal = async (req, res) => {
+exports.approveWithdrawal = catchAsync(async (req, res) => {
   const { id } = req.params;
   const { adminNote } = req.body || {};
 
@@ -599,32 +574,19 @@ exports.approveWithdrawal = async (req, res) => {
         withdrawal: updatedWithdrawal,
       },
     });
-  } catch (error) {
-    console.error("Approve Withdrawal Error:", error);
-
-    if (error.statusCode) {
-      return res.status(error.statusCode).json({
-        status: "error",
-        message: error.message,
-      });
-    }
-
-    return res.status(500).json({
-      status: "error",
-      message:
-        "Unable to approve withdrawal. No partial changes were committed.",
-    });
+    } catch (error) {
+    throw normalizeWithdrawalError(error);
   } finally {
     await session.endSession();
   }
-};
+});
 
 /* =====================================================
    PROCESS APPROVED WITHDRAWAL
    INITIATE MANUAL PAYOUT WORKFLOW
 ===================================================== */
 
-exports.processWithdrawal = async (req, res) => {
+exports.processWithdrawal = catchAsync(async (req, res) => {
   const { id } = req.params;
 
   if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -733,32 +695,19 @@ exports.processWithdrawal = async (req, res) => {
         withdrawal: updatedWithdrawal,
       },
     });
-  } catch (error) {
-    console.error("Process Withdrawal Error:", error);
-
-    if (error.statusCode) {
-      return res.status(error.statusCode).json({
-        status: "error",
-        message: error.message,
-      });
-    }
-
-    return res.status(500).json({
-      status: "error",
-      message:
-        "Unable to initiate withdrawal processing. No partial changes were committed.",
-    });
+    } catch (error) {
+    throw normalizeWithdrawalError(error);
   } finally {
     await session.endSession();
   }
-};
+});
 
 /* =====================================================
    COMPLETE WITHDRAWAL PAYOUT
    DEBIT WALLET AND RELEASE RESERVED FUNDS ATOMICALLY
 ===================================================== */
 
-exports.completeWithdrawal = async (req, res) => {
+exports.completeWithdrawal = catchAsync(async (req, res) => {
   const { id } = req.params;
   const { payoutReference } = req.body || {};
 
@@ -1055,40 +1004,19 @@ exports.completeWithdrawal = async (req, res) => {
         transaction: completionResult.transaction,
       },
     });
-  } catch (error) {
-    console.error("Complete Withdrawal Error:", error);
-
-    if (error.statusCode) {
-      return res.status(error.statusCode).json({
-        status: "error",
-        message: error.message,
-      });
-    }
-
-    if (error.code === 11000) {
-      return res.status(409).json({
-        status: "error",
-        message:
-          "This payout reference or transaction reference already exists. Investigate before retrying.",
-      });
-    }
-
-    return res.status(500).json({
-      status: "error",
-      message:
-        "Unable to complete withdrawal. No partial changes were committed.",
-    });
+   } catch (error) {
+    throw normalizeWithdrawalError(error);
   } finally {
     await session.endSession();
   }
-};
+});
 
 /* =====================================================
    FAIL PROCESSING WITHDRAWAL
    RELEASE RESERVED FUNDS WITHOUT DEBITING WALLET
 ===================================================== */
 
-exports.failWithdrawal = async (req, res) => {
+exports.failWithdrawal = catchAsync(async (req, res) => {
   const { id } = req.params;
   const { failureReason } = req.body || {};
 
@@ -1373,30 +1301,9 @@ exports.failWithdrawal = async (req, res) => {
         transaction: failureResult.transaction,
       },
     });
-  } catch (error) {
-    console.error("Fail Withdrawal Error:", error);
-
-    if (error.statusCode) {
-      return res.status(error.statusCode).json({
-        status: "error",
-        message: error.message,
-      });
-    }
-
-    if (error.code === 11000) {
-      return res.status(409).json({
-        status: "error",
-        message:
-          "A duplicate transaction reference was detected. Investigate before retrying.",
-      });
-    }
-
-    return res.status(500).json({
-      status: "error",
-      message:
-        "Unable to mark withdrawal as failed. No partial changes were committed.",
-    });
+    } catch (error) {
+    throw normalizeWithdrawalError(error);
   } finally {
     await session.endSession();
   }
-};
+});

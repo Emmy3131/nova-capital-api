@@ -1,9 +1,13 @@
+
 const mongoose = require("mongoose");
 
 const Deposit = require("../models/DepositModel");
 const Wallet = require("../models/WalletModel");
 const WalletTransaction = require("../models/WalletTransactionModel");
 const AdminActivityLog = require("../models/AdminActivityLogsModels");
+
+const AppError = require("../utils/AppError");
+const catchAsync = require("../utils/catchAsync");
 
 /* =====================================================
    PROCESS AND CREDIT VERIFIED DEPOSIT
@@ -20,23 +24,23 @@ const AdminActivityLog = require("../models/AdminActivityLogsModels");
    All database operations succeed or fail together.
 ===================================================== */
 
-exports.processDeposit = async (req, res) => {
+exports.processDeposit = catchAsync(async (req, res) => {
   let session;
 
   try {
     const { id } = req.params;
 
-    const { paymentVerified, verifiedPaymentReference } = req.body || {};
+    const {
+      paymentVerified,
+      verifiedPaymentReference,
+    } = req.body || {};
 
     /* =========================================
        VALIDATE DEPOSIT ID
     ========================================= */
 
     if (!mongoose.isValidObjectId(id)) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Invalid deposit ID.",
-      });
+      throw new AppError("Invalid deposit ID.", 400);
     }
 
     /* =========================================
@@ -44,31 +48,29 @@ exports.processDeposit = async (req, res) => {
     ========================================= */
 
     if (paymentVerified !== true) {
-      return res.status(400).json({
-        status: "fail",
-        message:
-          "You must confirm that the payment has actually been received and verified.",
-      });
+      throw new AppError(
+        "You must confirm that the payment has actually been received and verified.",
+        400
+      );
     }
 
     if (
       typeof verifiedPaymentReference !== "string" ||
       !verifiedPaymentReference.trim()
     ) {
-      return res.status(400).json({
-        status: "fail",
-        message:
-          "Please provide the verified payment reference or transaction hash.",
-      });
+      throw new AppError(
+        "Please provide the verified payment reference or transaction hash.",
+        400
+      );
     }
 
     const verifiedReference = verifiedPaymentReference.trim();
 
     if (verifiedReference.length > 200) {
-      return res.status(400).json({
-        status: "fail",
-        message: "Verified payment reference cannot exceed 200 characters.",
-      });
+      throw new AppError(
+        "Verified payment reference cannot exceed 200 characters.",
+        400
+      );
     }
 
     session = await mongoose.startSession();
@@ -117,7 +119,6 @@ exports.processDeposit = async (req, res) => {
           throw new Error("PAYMENT_REFERENCE_MISMATCH");
         }
 
-        // Initial supported cryptocurrency configuration.
         const snapshot = deposit.paymentMethodSnapshot;
 
         if (
@@ -215,7 +216,7 @@ exports.processDeposit = async (req, res) => {
           new: true,
           session,
           runValidators: true,
-        },
+        }
       );
 
       if (!updatedWallet) {
@@ -250,14 +251,15 @@ exports.processDeposit = async (req, res) => {
               paymentReference: verifiedReference,
               cryptoCurrency:
                 deposit.paymentMethodSnapshot?.cryptoCurrency || null,
-              network: deposit.paymentMethodSnapshot?.network || null,
+              network:
+                deposit.paymentMethodSnapshot?.network || null,
               transactionHash: deposit.transactionHash || null,
             },
           },
         ],
         {
           session,
-        },
+        }
       );
 
       /* =====================================
@@ -284,7 +286,7 @@ exports.processDeposit = async (req, res) => {
           new: true,
           session,
           runValidators: true,
-        },
+        }
       );
 
       if (!updatedDeposit) {
@@ -330,7 +332,7 @@ exports.processDeposit = async (req, res) => {
         ],
         {
           session,
-        },
+        }
       );
 
       processedDepositId = deposit._id;
@@ -349,9 +351,10 @@ exports.processDeposit = async (req, res) => {
       reference: transactionReference,
     }).select("-metadata");
 
-    return res.status(200).json({
+    res.status(200).json({
       status: "success",
-      message: "Deposit successfully verified and investor wallet credited.",
+      message:
+        "Deposit successfully verified and investor wallet credited.",
       data: {
         deposit: processedDeposit,
         wallet: {
@@ -363,10 +366,16 @@ exports.processDeposit = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Process Deposit Error:", error);
+    /* =========================================
+       MAP EXPECTED DEPOSIT ERRORS
+       UNKNOWN ERRORS GO TO GLOBAL MIDDLEWARE
+    ========================================= */
 
     const errors = {
-      DEPOSIT_NOT_FOUND: [404, "Deposit request not found."],
+      DEPOSIT_NOT_FOUND: [
+        404,
+        "Deposit request not found.",
+      ],
 
       DEPOSIT_NOT_UNDER_REVIEW: [
         400,
@@ -393,16 +402,25 @@ exports.processDeposit = async (req, res) => {
         "This cryptocurrency or network configuration is not supported by the current verification workflow.",
       ],
 
-      INVALID_DEPOSIT_AMOUNT: [400, "The deposit amount is invalid."],
+      INVALID_DEPOSIT_AMOUNT: [
+        400,
+        "The deposit amount is invalid.",
+      ],
 
       UNSUPPORTED_DEPOSIT_CURRENCY: [
         400,
         "Only USD deposits can be processed.",
       ],
 
-      WALLET_NOT_FOUND: [404, "Investor wallet not found."],
+      WALLET_NOT_FOUND: [
+        404,
+        "Investor wallet not found.",
+      ],
 
-      WALLET_NOT_ACTIVE: [400, "The investor wallet is not active."],
+      WALLET_NOT_ACTIVE: [
+        400,
+        "The investor wallet is not active.",
+      ],
 
       WALLET_CURRENCY_MISMATCH: [
         400,
@@ -428,28 +446,20 @@ exports.processDeposit = async (req, res) => {
     const knownError = errors[error.message];
 
     if (knownError) {
-      return res.status(knownError[0]).json({
-        status: "fail",
-        message: knownError[1],
-      });
+      throw new AppError(knownError[1], knownError[0]);
     }
 
     if (error.code === 11000) {
-      return res.status(409).json({
-        status: "fail",
-        message:
-          "A duplicate wallet transaction was detected. No additional credit was made.",
-      });
+      throw new AppError(
+        "A duplicate wallet transaction was detected. No additional credit was made.",
+        409
+      );
     }
 
-    return res.status(500).json({
-      status: "error",
-      message:
-        "Unable to process deposit. No partial wallet credit should remain.",
-    });
+    throw error;
   } finally {
     if (session) {
       await session.endSession();
     }
   }
-};
+});
