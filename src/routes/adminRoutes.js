@@ -165,14 +165,6 @@ router.post(
   adminWalletAdjustmentController.adjustInvestorWallet,
 );
 
-// ADMIN WALLET ADJUSTMENTS
-router.post(
-  "/wallets/:investorId/adjust",
-  authMiddleware.protect,
-  authMiddleware.restrictTo("admin"),
-  adminWalletAdjustmentController.adjustInvestorWallet,
-);
-
 // WITHDRAWAL MANAGEMENT
 router.get(
   "/withdrawals",

@@ -1,4 +1,3 @@
-
 const mongoose = require("mongoose");
 
 const adminActivityLogSchema = new mongoose.Schema(
@@ -38,10 +37,33 @@ const adminActivityLogSchema = new mongoose.Schema(
         "process_withdrawal",
         "complete_withdrawal",
         "fail_withdrawal",
+
+        // Strategy management.
+        "create_strategy",
+        "update_strategy",
+        "activate_strategy",
+        "pause_strategy",
+        "close_strategy",
+        "feature_strategy",
+        "unfeature_strategy",
+        "record_pool_valuation",
+
+        // Trade management.
+        "create_trade",
+        "post_trade",
+        "reverse_trade",
+
+        "update_position_valuation",
+
+        "review_redemption",
+        "approve_redemption",
+        "reject_redemption",
+        "process_redemption",
+        "complete_redemption",
       ],
     },
 
-    // Investor affected by the action.
+    // Investor affected by the action, when applicable.
     target: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -51,7 +73,14 @@ const adminActivityLogSchema = new mongoose.Schema(
     // Resource affected by the action.
     resourceType: {
       type: String,
-      enum: ["investor", "deposit", "wallet", "withdrawal"],
+      enum: [
+        "investor",
+        "deposit",
+        "wallet",
+        "withdrawal",
+        "strategy",
+        "strategy_pool",
+      ],
       default: "investor",
     },
 

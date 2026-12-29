@@ -12,6 +12,13 @@ const investorManagementRoutes = require("./routes/investorManagementRoutes");
 const walletRoutes = require("./routes/walletRoutes");
 const depositRoutes = require("./routes/depositRoutes");
 
+const adminStrategyRoutes = require("./routes/adminStrategyRoutes");
+const investorStrategyRoutes = require("./routes/investorStrategyRoutes");
+const investorInvestmentRoutes = require("./routes/investorInvestmentRoutes");
+const investorRedemptionRoutes = require("./routes/investorRedemptionRoutes");
+const adminRedemptionRoutes = require("./routes/adminRedemptionRoutes");
+const adminInvestmentRoutes = require("./routes/adminInvestmentRoutes");
+
 // GLOBAL ERROR MIDDLEWARE
 const notFoundMiddleware = require("./middleware/notFoundMiddleware");
 const errorMiddleware = require("./middleware/errorMiddleware");
@@ -46,9 +53,7 @@ const corsOptions = {
       return callback(null, true);
     }
 
-    return callback(
-      new Error("Origin not allowed by Nova Capital CORS.")
-    );
+    return callback(new Error("Origin not allowed by Nova Capital CORS."));
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -114,6 +119,13 @@ app.use("/api/v1/admin", adminRoutes);
 app.use("/api/v1/admin/investors", investorManagementRoutes);
 app.use("/api/v1/wallet", walletRoutes);
 app.use("/api/v1/deposits", depositRoutes);
+
+app.use("/api/v1/admin/strategies", adminStrategyRoutes);
+app.use("/api/v1/investors/strategies", investorStrategyRoutes);
+app.use("/api/v1/investors/investments", investorInvestmentRoutes);
+app.use("/api/v1/investors/redemptions", investorRedemptionRoutes);
+app.use("/api/v1/admin/redemptions", adminRedemptionRoutes);
+app.use("/api/v1/admin/investments", adminInvestmentRoutes);
 
 /* =========================================
    NOT FOUND MIDDLEWARE
