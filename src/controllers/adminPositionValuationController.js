@@ -437,3 +437,84 @@ exports.recordPositionValuations = catchAsync(async (req, res, next) => {
     data: responseData,
   });
 });
+
+/* =====================================================
+   GET OPEN POSITIONS FOR A STRATEGY POOL
+===================================================== */
+
+exports.getPoolOpenPositions = catchAsync(async (req, res, next) => {
+  const { poolId } = req.params;
+
+  if (!mongoose.Types.ObjectId.isValid(poolId)) {
+    return next(new AppError("Invalid strategy pool ID.", 400));
+  }
+
+  const pool = await StrategyPool.findById(poolId).select(
+    "poolCode strategy currency status cashBalance openPositionsMarketValue otherAssets liabilities accruedManagementFees accruedPerformanceFees unrealizedProfitLoss netAssetValue totalUnitsIssued navPerUnit lastValuationAt valuationVersion",
+  );
+
+  if (!pool) {
+    return next(new AppError("Strategy pool not found.", 404));
+  }
+
+  const positions = await Position.find({
+    pool: pool._id,
+    status: "open",
+  })
+    .select(
+      "assetType symbol assetName currency quantity averageEntryPrice costBasis currentMarketPrice marketValue unrealizedProfitLoss status firstOpenedAt lastTradeAt lastValuationAt",
+    )
+    .sort({ symbol: 1 })
+    .lean();
+
+  const decimalToString = (value) => {
+    if (value === undefined || value === null) return "0";
+    return value.toString();
+  };
+
+  res.status(200).json({
+    status: "success",
+    message: "Strategy pool positions retrieved successfully.",
+    data: {
+      pool: {
+        id: pool._id,
+        poolCode: pool.poolCode,
+        strategy: pool.strategy,
+        currency: pool.currency,
+        status: pool.status,
+        cashBalance: decimalToString(pool.cashBalance),
+        openPositionsMarketValue: decimalToString(
+          pool.openPositionsMarketValue,
+        ),
+        otherAssets: decimalToString(pool.otherAssets),
+        liabilities: decimalToString(pool.liabilities),
+        accruedManagementFees: decimalToString(pool.accruedManagementFees),
+        accruedPerformanceFees: decimalToString(pool.accruedPerformanceFees),
+        unrealizedProfitLoss: decimalToString(pool.unrealizedProfitLoss),
+        netAssetValue: decimalToString(pool.netAssetValue),
+        totalUnitsIssued: decimalToString(pool.totalUnitsIssued),
+        navPerUnit: decimalToString(pool.navPerUnit),
+        lastValuationAt: pool.lastValuationAt,
+        valuationVersion: pool.valuationVersion,
+      },
+      positions: positions.map((position) => ({
+        id: position._id,
+        assetType: position.assetType,
+        symbol: position.symbol,
+        assetName: position.assetName,
+        currency: position.currency,
+        quantity: decimalToString(position.quantity),
+        averageEntryPrice: decimalToString(position.averageEntryPrice),
+        costBasis: decimalToString(position.costBasis),
+        currentMarketPrice: decimalToString(position.currentMarketPrice),
+        marketValue: decimalToString(position.marketValue),
+        unrealizedProfitLoss: decimalToString(position.unrealizedProfitLoss),
+        status: position.status,
+        firstOpenedAt: position.firstOpenedAt,
+        lastTradeAt: position.lastTradeAt,
+        lastValuationAt: position.lastValuationAt,
+      })),
+      positionsCount: positions.length,
+    },
+  });
+});

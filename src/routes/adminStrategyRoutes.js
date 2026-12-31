@@ -45,6 +45,11 @@ router.patch("/trades/:tradeId/post", adminTradeController.postTrade);
 // Reverse a posted trade
 router.patch("/trades/:tradeId/reverse", adminTradeController.reverseTrade);
 
+router.get(
+  "/pools/:poolId/positions",
+  adminPositionValuationController.getPoolOpenPositions,
+);
+
 // Update market prices and recalculate open position values
 router.patch(
   "/pools/:poolId/positions/valuation",
